@@ -5,6 +5,35 @@ on:
     # Daily at 00:30 UTC (06:00 IST)
     - cron: "30 0 * * *"
   workflow_dispatch:
+    inputs:
+      cities:
+        description: "Comma-separated NCR cities"
+        required: false
+        default: "Delhi,Gurugram,Noida,Faridabad,Greater Noida"
+      sources:
+        description: "Comma-separated source IDs"
+        required: false
+        default: ""
+      query:
+        description: "Optional topic/sector/company keyword"
+        required: false
+        default: ""
+      max_total:
+        description: "0 for all available"
+        required: false
+        default: "0"
+      batch_size:
+        description: "Batch size (1-80)"
+        required: false
+        default: "80"
+      enrich:
+        description: "Crawl websites and careers pages (true/false)"
+        required: false
+        default: "true"
+      force_refresh:
+        description: "Force re-check cached websites (true/false)"
+        required: false
+        default: "false"
 
 jobs:
   scout-refresh:
@@ -41,4 +70,11 @@ jobs:
       - name: Run NCR Startup Scout ingestion
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SCOUT_CITIES: ${{ inputs.cities }}
+          SCOUT_SOURCES: ${{ inputs.sources }}
+          SCOUT_QUERY: ${{ inputs.query }}
+          SCOUT_MAX_TOTAL: ${{ inputs.max_total }}
+          SCOUT_BATCH_SIZE: ${{ inputs.batch_size }}
+          SCOUT_ENRICH: ${{ inputs.enrich }}
+          SCOUT_FORCE_REFRESH: ${{ inputs.force_refresh }}
         run: npx --yes tsx scripts/ingest.ts

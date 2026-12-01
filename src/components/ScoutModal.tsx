@@ -37,6 +37,7 @@ export function ScoutModal({
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resultSummary, setResultSummary] = useState<{
+    dispatched?: boolean;
     discovered: number;
     upserted: number;
     logs: string[];
@@ -81,6 +82,7 @@ export function ScoutModal({
         throw new Error(data.error || "Failed to execute scout run");
       }
       setResultSummary({
+        dispatched: Boolean(data.dispatched),
         discovered: data.discovered ?? 0,
         upserted: data.upserted ?? 0,
         logs: data.logs ?? [],
@@ -248,7 +250,9 @@ export function ScoutModal({
           {resultSummary && (
             <div className="rounded-md border border-emerald-200 bg-emerald-50/70 p-3 text-xs text-emerald-900">
               <div className="font-semibold">
-                Completed: {resultSummary.discovered} discovered, {resultSummary.upserted} saved/updated in database.
+                {resultSummary.dispatched
+                  ? "Cloud research workflow started on GitHub Actions!"
+                  : `Completed: ${resultSummary.discovered} discovered, ${resultSummary.upserted} saved/updated in database.`}
               </div>
               {resultSummary.logs.length > 0 && (
                 <pre className="mt-2 max-h-32 overflow-y-auto rounded bg-slate-900 p-2 font-mono text-[11px] text-slate-200">
