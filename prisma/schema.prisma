@@ -1,0 +1,93 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Startup {
+  id               String         @id @default(cuid())
+  name             String
+  normalizedName   String         @unique
+  domain           String?
+  cin              String?
+  website          String?
+  location         String
+  industry         String?
+  description      String?
+  founders         String[]       @default([])
+  fundingStage     String?
+  fundingAmount    String?
+  fundingDate      DateTime?
+  investors        String[]       @default([])
+  careersUrl       String?
+  operatingStatus  String         @default("unknown") // "verified_active" | "inactive" | "unknown"
+  sourceUrls       String[]       @default([])
+  fieldSources     Json?          // field -> { sourceUrl, sourceType: "official" | "third_party", collectedAt }
+  lastEnrichedAt   DateTime?
+  lastEnrichStatus String?        // "ok" | "timeout" | "ssl_error" | "http_error" | "no_website"
+  lastVerifiedAt   DateTime       @default(now())
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  openings         JobOpening[]
+  fundingEvents    FundingEvent[]
+
+  @@index([location])
+  @@index([domain])
+  @@index([cin])
+  @@index([industry])
+  @@index([fundingStage])
+  @@index([fundingDate])
+  @@index([operatingStatus])
+}
+
+model FundingEvent {
+  id          String    @id @default(cuid())
+  startupId   String
+  startup     Startup   @relation(fields: [startupId], references: [id], onDelete: Cascade)
+  stage       String?
+  amount      String?
+  announcedAt DateTime?
+  investors   String[]  @default([])
+  sourceUrl   String
+  sourceName  String?
+  collectedAt DateTime  @default(now())
+
+  @@unique([startupId, sourceUrl])
+  @@index([announcedAt])
+}
+
+model JobOpening {
+  id             String    @id @default(cuid())
+  startupId      String
+  startup        Startup   @relation(fields: [startupId], references: [id], onDelete: Cascade)
+  title          String
+  roleType       String    // "internship" | "fresher" | "backend" | "frontend" | "fullstack" | "ai_ml" | "swe"
+  classification String    @default("verified_active") // "verified_active" | "recent_announcement" | "historical" | "potential_signal"
+  location       String?
+  url            String?
+  sourceUrl      String
+  postedDate     DateTime?
+  discoveredAt   DateTime  @default(now())
+
+  @@unique([startupId, title, roleType])
+  @@index([roleType])
+  @@index([classification])
+}
+
+model ScoutRun {
+  id              String    @id @default(cuid())
+  sources         String[]  @default([])
+  cities          String[]  @default([])
+  query           String?
+  status          String    @default("running") // "running" | "completed" | "failed"
+  itemsDiscovered Int       @default(0)
+  itemsUpserted   Int       @default(0)
+  metrics         Json?
+  errorSummary    String?
+  logs            String?
+  startedAt       DateTime  @default(now())
+  finishedAt      DateTime?
+}

@@ -1,0 +1,1071 @@
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import csv
+import io
+import json
+import re
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urljoin
+
+from bs4 import BeautifulSoup
+import httpx
+
+from models import (
+    FundingEventRecord,
+    JobRecord,
+    StartupRecord,
+    detect_ncr_city,
+    normalize_company_name,
+    normalize_website_url,
+)
+from parsers import (
+    clean_text,
+    detect_amount,
+    detect_industry,
+    detect_stage,
+    parse_date_to_iso,
+)
+
+
+def _map_industry(raw: Optional[str]) -> Optional[str]:
+    if not raw:
+        return None
+    detected = detect_industry(raw)
+    return detected or clean_text(raw) or None
+
+
+def collect_delhi_ncr_startup_map(
+    client: httpx.Client,
+    cities: List[str],
+    user_query: str,
+    logs: List[str],
+    metrics: Dict[str, Any],
+) -> List[StartupRecord]:
+    """Source A: https://delhincrstartupmap.com/startups (respecting robots.txt Disallow: /api/)."""
+    url = "https://delhincrstartupmap.com/startups"
+    stat: Dict[str, Any] = {
+        "source": "delhi_ncr_startup_map",
+        "url": url,
+        "status": "partial",
+        "limitation": "robots.txt disallows /api/ (which serves paginated directory & 3,525 jobs); extracted publicly exposed SSR cards only.",
+        "discovered": 0,
+        "extracted": 0,
+        "failed": 0,
+    }
+    records: List[StartupRecord] = []
+    q_lower = user_query.strip().lower()
+
+    try:
+        resp = client.get(url, follow_redirects=True, timeout=12.0)
+        if resp.status_code != 200:
+            stat["status"] = "failed"
+            stat["limitation"] = f"HTTP {resp.status_code}"
+            stat["failed"] = 1
+            metrics["delhi_ncr_startup_map"] = stat
+            return records
+
+        soup = BeautifulSoup(resp.text, "lxml")
+        anchors = soup.select('a[href^="/startups/"]')
+        stat["discovered"] = len(anchors)
+
+        seen_hrefs = set()
+        for a in anchors:
+            href = a.get("href", "").strip()
+            if not href or href in seen_hrefs:
+                continue
+            seen_hrefs.add(href)
+            # Card container is the immediate parent wrapping the overlay <a> and content divs
+            card = a.parent
+            if not card:
+                continue
+            parts = [clean_text(x) for x in card.get_text("\n", strip=True).split("\n") if clean_text(x)]
+            if len(parts) < 3:
+                continue
+
+            # Typical parts: ['UC', 'Urban Company', 'verified', 'location_on', 'Gurugram', 'HIRING', '<desc>', '<sector>', 'Stage: Private', '42 Jobs →']
+            name = None
+            for idx_p, p in enumerate(parts):
+                if p in ("verified", "location_on", "HIRING"):
+                    continue
+                # Skip 1-2 char uppercase avatar badge initials like 'Z', 'P', 'UC' when followed by full name
+                if len(p) <= 2 and p.isupper() and idx_p + 1 < len(parts):
+                    continue
+                if len(p) > 1:
+                    name = p
+                    break
+            if not name:
+                continue
+
+            blob = " ".join(parts)
+            city = detect_ncr_city(blob)
+            if not city or city not in cities:
+                continue
+            if q_lower and q_lower not in blob.lower():
+                continue
+
+            listing_url = urljoin("https://delhincrstartupmap.com", href)
+            stage_match = re.search(r"Stage:\s*([A-Za-z0-9+\-\s]+)", blob)
+            stage = clean_text(stage_match.group(1)) if stage_match else detect_stage(blob)
+
+            # Description is usually the longest non-metadata segment
+            desc_candidates = [
+                p
+                for p in parts
+                if p != name
+                and len(p) > 15
+                and not p.startswith("Stage:")
+                and "Jobs" not in p
+                and p not in ("verified", "location_on", "HIRING")
+            ]
+            description = desc_candidates[0] if desc_candidates else None
+
+            sector_candidates = [
+                p
+                for p in parts
+                if p not in (name, city, description or "", "verified", "location_on", "HIRING")
+                and len(p) > 2
+                and not p.startswith("Stage:")
+                and "Jobs" not in p
+                and len(p) <= 35
+            ]
+            industry = _map_industry(" ".join(sector_candidates))
+
+            openings: List[JobRecord] = []
+            jobs_match = re.search(r"(\d+)\s+Jobs", blob)
+            if "HIRING" in parts or jobs_match:
+                openings.append(
+                    JobRecord(
+                        title=f"Hiring signal listed on Delhi NCR Startup Map ({jobs_match.group(1) if jobs_match else 'active'} roles)",
+                        roleType="swe",
+                        classification="potential_signal",
+                        location=city,
+                        url=listing_url,
+                        sourceUrl=listing_url,
+                    )
+                )
+
+            rec = StartupRecord(
+                name=name,
+                location=city,
+                industry=industry,
+                description=description,
+                fundingStage=stage,
+                operatingStatus="verified_active" if "verified" in parts else "unknown",
+                openings=openings,
+                sourceUrls=[listing_url],
+            )
+            rec.set_field_source("location", listing_url, "third_party")
+            if description:
+                rec.set_field_source("description", listing_url, "third_party")
+            records.append(rec)
+
+        stat["extracted"] = len(records)
+        logs.append(
+            f"[delhi_ncr_startup_map] extracted {len(records)}/{len(anchors)} SSR startups (robots.txt disallows /api/)"
+        )
+    except Exception as exc:
+        stat["status"] = "failed"
+        stat["failed"] = 1
+        stat["limitation"] = str(exc)
+        logs.append(f"[delhi_ncr_startup_map] error: {exc}")
+
+    metrics["delhi_ncr_startup_map"] = stat
+    return records
+
+
+def collect_delhi_startup_map(
+    client: httpx.Client,
+    cities: List[str],
+    user_query: str,
+    logs: List[str],
+    metrics: Dict[str, Any],
+) -> List[StartupRecord]:
+    """Source B: https://www.delhistartupmap.com/ embedded Next.js RSC companies dataset."""
+    url = "https://www.delhistartupmap.com/"
+    stat: Dict[str, Any] = {
+        "source": "delhi_startup_map",
+        "url": url,
+        "status": "completed",
+        "discovered": 0,
+        "extracted": 0,
+        "skippedNonStartupOrNonNcr": 0,
+        "failed": 0,
+    }
+    records: List[StartupRecord] = []
+    q_lower = user_query.strip().lower()
+
+    try:
+        resp = client.get(url, follow_redirects=True, timeout=15.0)
+        if resp.status_code != 200:
+            stat["status"] = "failed"
+            stat["failed"] = 1
+            stat["limitation"] = f"HTTP {resp.status_code}"
+            metrics["delhi_startup_map"] = stat
+            return records
+
+        soup = BeautifulSoup(resp.text, "lxml")
+        arr: List[dict] = []
+        for sc in soup.find_all("script"):
+            txt = sc.string or ""
+            if len(txt) > 50000 and "companies" in txt:
+                idx = txt.find('[1,"')
+                if idx != -1:
+                    inner, _ = json.JSONDecoder().raw_decode(txt[idx + 3 :])
+                    arr_pos = inner.find('[{"id"')
+                    if arr_pos != -1:
+                        arr, _ = json.JSONDecoder().raw_decode(inner[arr_pos:])
+                        break
+
+        stat["discovered"] = len(arr)
+        for item in arr:
+            if item.get("type") != "startup":
+                stat["skippedNonStartupOrNonNcr"] += 1
+                continue
+
+            raw_city = clean_text(item.get("city"))
+            raw_addr = clean_text(item.get("address"))
+            city = detect_ncr_city(f"{raw_city} {raw_addr}")
+            if not city or city not in cities:
+                stat["skippedNonStartupOrNonNcr"] += 1
+                continue
+
+            name = clean_text(item.get("name"))
+            if not name:
+                continue
+
+            desc = clean_text(item.get("description")) or None
+            if q_lower and q_lower not in f"{name} {desc or ''} {raw_city} {item.get('sector') or ''}".lower():
+                continue
+
+            website = normalize_website_url(item.get("website"))
+            sector = clean_text(item.get("sector"))
+            industry = _map_industry(sector)
+            stage_raw = clean_text(item.get("stage"))
+            stage = None if stage_raw.lower() in ("", "unknown", "n/a") else stage_raw
+
+            last_funding = clean_text(item.get("last_funding"))
+            amount = detect_amount(last_funding) if last_funding else None
+            if not stage and last_funding:
+                stage = detect_stage(last_funding)
+            funding_date = None
+            if last_funding:
+                m_date = re.search(r"([A-Za-z]{3,9}\s+\d{4}|\d{4}-\d{2}-\d{2})", last_funding)
+                if m_date:
+                    funding_date = parse_date_to_iso(m_date.group(1))
+
+            founders_raw = clean_text(item.get("founders"))
+            founders = [clean_text(f) for f in founders_raw.split(",") if clean_text(f)] if founders_raw else []
+
+            slug = clean_text(item.get("slug"))
+            listing_url = f"https://www.delhistartupmap.com/?company={slug}" if slug else url
+
+            funding_events: List[FundingEventRecord] = []
+            if last_funding or (stage and stage.lower() != "unknown"):
+                funding_events.append(
+                    FundingEventRecord(
+                        stage=stage,
+                        amount=amount,
+                        announcedAt=funding_date,
+                        investors=[],
+                        sourceUrl=listing_url,
+                        sourceName="delhistartupmap.com",
+                    )
+                )
+
+            rec = StartupRecord(
+                name=name,
+                location=city,
+                website=website,
+                industry=industry,
+                description=desc,
+                founders=founders,
+                fundingStage=stage,
+                fundingAmount=amount,
+                fundingDate=funding_date,
+                operatingStatus="unknown",
+                fundingEvents=funding_events,
+                sourceUrls=[listing_url],
+            )
+            rec.set_field_source("location", listing_url, "third_party")
+            if website:
+                rec.set_field_source("website", listing_url, "third_party")
+            if founders:
+                rec.set_field_source("founders", listing_url, "third_party")
+            if desc:
+                rec.set_field_source("description", listing_url, "third_party")
+            records.append(rec)
+
+        stat["extracted"] = len(records)
+        logs.append(
+            f"[delhi_startup_map] examined {len(arr)} records -> extracted {len(records)} NCR startups"
+        )
+    except Exception as exc:
+        stat["status"] = "failed"
+        stat["failed"] = 1
+        stat["limitation"] = str(exc)
+        logs.append(f"[delhi_startup_map] error: {exc}")
+
+    metrics["delhi_startup_map"] = stat
+    return records
+
+
+def collect_yc_directory(
+    client: httpx.Client,
+    cities: List[str],
+    user_query: str,
+    logs: List[str],
+    metrics: Dict[str, Any],
+) -> List[StartupRecord]:
+    """Complete Y Combinator public directory (no arbitrary 35/80 record limit)."""
+    url = "https://yc-oss.github.io/api/companies/all.json"
+    stat: Dict[str, Any] = {
+        "source": "yc_directory",
+        "url": url,
+        "status": "completed",
+        "totalDatasetExamined": 0,
+        "ncrCompaniesIdentified": 0,
+        "activeCount": 0,
+        "inactiveCount": 0,
+        "unknownCount": 0,
+        "failed": 0,
+    }
+    records: List[StartupRecord] = []
+    q_lower = user_query.strip().lower()
+
+    try:
+        resp = client.get(url, timeout=20.0)
+        if resp.status_code != 200:
+            stat["status"] = "failed"
+            stat["failed"] = 1
+            stat["limitation"] = f"HTTP {resp.status_code}"
+            metrics["yc_directory"] = stat
+            return records
+
+        all_companies = resp.json()
+        stat["totalDatasetExamined"] = len(all_companies)
+
+        for item in all_companies:
+            loc_str = item.get("all_locations") or ""
+            city = detect_ncr_city(loc_str)
+            if not city or city not in cities:
+                continue
+
+            name = clean_text(item.get("name"))
+            if not name:
+                continue
+
+            one_liner = clean_text(item.get("one_liner"))
+            long_desc = clean_text(item.get("long_description"))
+            desc = one_liner or (long_desc[:320] if long_desc else None)
+            if q_lower and q_lower not in f"{name} {desc or ''} {loc_str}".lower():
+                continue
+
+            raw_status = clean_text(item.get("status")).lower()
+            if raw_status == "active":
+                op_status = "verified_active"
+                stat["activeCount"] += 1
+            elif raw_status in ("inactive", "dead"):
+                op_status = "inactive"
+                stat["inactiveCount"] += 1
+            else:
+                op_status = "unknown"
+                stat["unknownCount"] += 1
+
+            website = normalize_website_url(item.get("website"))
+            yc_url = item.get("url") or "https://www.ycombinator.com/companies"
+            ind_raw = f"{item.get('industry') or ''} {item.get('subindustry') or ''} {' '.join(item.get('industries') or [])}"
+            industry = _map_industry(ind_raw)
+            stage = clean_text(item.get("stage")) or "Accelerator"
+
+            openings: List[JobRecord] = []
+            if item.get("isHiring") is True:
+                openings.append(
+                    JobRecord(
+                        title="YC profile indicates active hiring (check profile/careers)",
+                        roleType="swe",
+                        classification="potential_signal",
+                        location=city,
+                        url=yc_url,
+                        sourceUrl=yc_url,
+                    )
+                )
+
+            rec = StartupRecord(
+                name=name,
+                location=city,
+                website=website,
+                industry=industry,
+                description=desc,
+                fundingStage=stage,
+                investors=["Y Combinator"],
+                operatingStatus=op_status,
+                openings=openings,
+                fundingEvents=[
+                    FundingEventRecord(
+                        stage=stage,
+                        investors=["Y Combinator"],
+                        sourceUrl=yc_url,
+                        sourceName="ycombinator.com",
+                    )
+                ],
+                sourceUrls=[yc_url],
+            )
+            rec.set_field_source("location", yc_url, "third_party")
+            if website:
+                rec.set_field_source("website", yc_url, "third_party")
+            if desc:
+                rec.set_field_source("description", yc_url, "third_party")
+            records.append(rec)
+
+        stat["ncrCompaniesIdentified"] = len(records)
+        logs.append(
+            f"[yc_directory] examined {stat['totalDatasetExamined']} YC companies -> {len(records)} NCR "
+            f"({stat['activeCount']} active, {stat['inactiveCount']} inactive, {stat['unknownCount']} unknown)"
+        )
+    except Exception as exc:
+        stat["status"] = "failed"
+        stat["failed"] = 1
+        stat["limitation"] = str(exc)
+        logs.append(f"[yc_directory] error: {exc}")
+
+    metrics["yc_directory"] = stat
+    return records
+
+
+def collect_mantis(
+    client: httpx.Client,
+    cities: List[str],
+    user_query: str,
+    logs: List[str],
+    metrics: Dict[str, Any],
+) -> List[StartupRecord]:
+    """Mantis Delhi NCR funded startups: https://mantisai.in/funded-startups-india/delhi-ncr."""
+    url = "https://mantisai.in/funded-startups-india/delhi-ncr"
+    stat: Dict[str, Any] = {
+        "source": "mantis",
+        "url": url,
+        "status": "partial",
+        "limitation": "Founders are behind Mantis /login and are left empty unless discovered from official websites.",
+        "discovered": 0,
+        "extracted": 0,
+        "failed": 0,
+    }
+    records: List[StartupRecord] = []
+    q_lower = user_query.strip().lower()
+
+    try:
+        resp = client.get(url, follow_redirects=True, timeout=15.0)
+        if resp.status_code != 200:
+            stat["status"] = "failed"
+            stat["failed"] = 1
+            stat["limitation"] = f"HTTP {resp.status_code}"
+            metrics["mantis"] = stat
+            return records
+
+        soup = BeautifulSoup(resp.text, "lxml")
+        cards: List[Any] = []
+        for el in soup.find_all(["div", "article", "li"]):
+            t = el.get_text(" | ", strip=True)
+            if "Unlock founders" in t and len(t) < 650 and not any(el in c.descendants for c in cards):
+                cards.append(el)
+
+        stat["discovered"] = len(cards)
+        for c in cards:
+            parts = [clean_text(x) for x in c.get_text("\n", strip=True).split("\n") if clean_text(x)]
+            blob = " ".join(parts)
+            city = detect_ncr_city(blob)
+            if not city or city not in cities:
+                continue
+            if q_lower and q_lower not in blob.lower():
+                continue
+
+            # Stop scanning for company domain before the 'via <publisher_domain>' attribution segment
+            via_idx = parts.index("via") if "via" in parts else len(parts)
+            domain_idx = -1
+            website = None
+            for i, p in enumerate(parts[:via_idx]):
+                if (
+                    re.match(r"^[a-z0-9][a-z0-9\-]+\.[a-z]{2,}(?:\.[a-z]{2,})?$", p.lower())
+                    and "mantis" not in p.lower()
+                ):
+                    website = normalize_website_url(p)
+                    if website:
+                        domain_idx = i
+                        break
+
+            # Company name sits directly before the domain token (or before the city token)
+            name = None
+            if domain_idx > 0:
+                name = parts[domain_idx - 1]
+            else:
+                for i, p in enumerate(parts[:via_idx]):
+                    if detect_ncr_city(p) and i > 0:
+                        name = parts[i - 1]
+                        break
+            if not name or len(name) < 2 or name.lower() in ("via", "investors:", "raised"):
+                continue
+
+            # Funding stage, sector, date, amount, investors
+            stage = None
+            for p in parts[:4]:
+                if p.lower() != "stage not stated" and detect_stage(p):
+                    stage = detect_stage(p)
+                    break
+
+            date_val = None
+            for p in parts:
+                if re.search(r"\b20\d{2}\b", p):
+                    parsed_d = parse_date_to_iso(p)
+                    if parsed_d:
+                        date_val = parsed_d
+                        break
+
+            amount = None
+            for p in reversed(parts):
+                amt = detect_amount(p)
+                if amt:
+                    amount = amt
+                    break
+
+            investors: List[str] = []
+            if "Investors:" in parts:
+                inv_idx = parts.index("Investors:")
+                if inv_idx + 1 < len(parts):
+                    inv_raw = parts[inv_idx + 1]
+                    investors = [
+                        clean_text(x)
+                        for x in inv_raw.split(",")
+                        if clean_text(x) and not clean_text(x).startswith("+")
+                    ]
+
+            # Article source link
+            article_url = None
+            for a in c.find_all("a", href=True):
+                href = a["href"].strip()
+                if href.startswith("http") and "mantisai.in" not in href:
+                    article_url = href
+                    break
+            source_urls = [u for u in (article_url, url) if u]
+
+            # Description: segment after date before Investors:
+            desc = None
+            for p in parts:
+                if (
+                    p != name
+                    and len(p) > 20
+                    and "Investors" not in p
+                    and "Unlock founders" not in p
+                    and not detect_amount(p)
+                    and not parse_date_to_iso(p)
+                    and not detect_ncr_city(p)
+                ):
+                    desc = p
+                    break
+
+            sector = None
+            for p in parts[:5]:
+                if p not in (name, "Raised this month", "Stage not stated") and not detect_stage(p) and len(p) > 2:
+                    sector = _map_industry(p)
+                    if sector:
+                        break
+
+            rec = StartupRecord(
+                name=name,
+                location=city,
+                website=website,
+                industry=sector,
+                description=desc,
+                fundingStage=stage,
+                fundingAmount=amount,
+                fundingDate=date_val,
+                investors=investors,
+                operatingStatus="unknown",
+                fundingEvents=[
+                    FundingEventRecord(
+                        stage=stage,
+                        amount=amount,
+                        announcedAt=date_val,
+                        investors=investors,
+                        sourceUrl=article_url or url,
+                        sourceName="mantisai.in",
+                    )
+                ],
+                sourceUrls=source_urls,
+            )
+            rec.set_field_source("location", url, "third_party")
+            if website:
+                rec.set_field_source("website", url, "third_party")
+            if stage or amount:
+                rec.set_field_source("funding", article_url or url, "third_party")
+            records.append(rec)
+
+        stat["extracted"] = len(records)
+        logs.append(f"[mantis] discovered {len(cards)} cards -> extracted {len(records)} NCR startups")
+    except Exception as exc:
+        stat["status"] = "failed"
+        stat["failed"] = 1
+        stat["limitation"] = str(exc)
+        logs.append(f"[mantis] error: {exc}")
+
+    metrics["mantis"] = stat
+    return records
+
+
+def collect_fundingwatcher(
+    client: httpx.Client,
+    cities: List[str],
+    user_query: str,
+    logs: List[str],
+    metrics: Dict[str, Any],
+) -> List[StartupRecord]:
+    """FundingWatcher public India table: https://fundingwatcher.com/startups/country/india/."""
+    url = "https://fundingwatcher.com/startups/country/india/"
+    stat: Dict[str, Any] = {
+        "source": "fundingwatcher",
+        "url": url,
+        "status": "partial",
+        "limitation": "Bulk CSV downloads on FundingWatcher are paid ($29+); extracted free public India table rows only.",
+        "discovered": 0,
+        "extracted": 0,
+        "failed": 0,
+    }
+    records: List[StartupRecord] = []
+    q_lower = user_query.strip().lower()
+
+    try:
+        resp = client.get(url, follow_redirects=True, timeout=12.0)
+        if resp.status_code != 200:
+            stat["status"] = "failed"
+            stat["failed"] = 1
+            stat["limitation"] = f"HTTP {resp.status_code}"
+            metrics["fundingwatcher"] = stat
+            return records
+
+        soup = BeautifulSoup(resp.text, "lxml")
+        rows = soup.find_all("tr")
+        stat["discovered"] = max(0, len(rows) - 1)
+
+        for tr in rows[1:]:
+            cells = [clean_text(td.get_text(" ", strip=True)) for td in tr.find_all("td")]
+            if len(cells) < 9:
+                continue
+            # ['Company', 'What they do', 'Sector', 'City', 'Last round', 'Amount', 'Date', 'Total raised', 'Investors', ...]
+            name, desc, sector, raw_city, stage, amount, date_str, _total, investors_str = cells[:9]
+            city = detect_ncr_city(raw_city)
+            if not city or city not in cities:
+                continue
+            if not name:
+                continue
+            if q_lower and q_lower not in f"{name} {desc} {sector} {investors_str}".lower():
+                continue
+
+            investors = [clean_text(x) for x in investors_str.split(",") if clean_text(x)]
+            parsed_date = parse_date_to_iso(date_str)
+            rec = StartupRecord(
+                name=name,
+                location=city,
+                industry=_map_industry(sector),
+                description=desc or None,
+                fundingStage=stage or None,
+                fundingAmount=amount or None,
+                fundingDate=parsed_date,
+                investors=investors,
+                operatingStatus="unknown",
+                fundingEvents=[
+                    FundingEventRecord(
+                        stage=stage or None,
+                        amount=amount or None,
+                        announcedAt=parsed_date,
+                        investors=investors,
+                        sourceUrl=url,
+                        sourceName="fundingwatcher.com",
+                    )
+                ],
+                sourceUrls=[url],
+            )
+            rec.set_field_source("location", url, "third_party")
+            if desc:
+                rec.set_field_source("description", url, "third_party")
+            if stage or amount:
+                rec.set_field_source("funding", url, "third_party")
+            records.append(rec)
+
+        stat["extracted"] = len(records)
+        logs.append(f"[fundingwatcher] scanned {stat['discovered']} India rows -> {len(records)} NCR startups")
+    except Exception as exc:
+        stat["status"] = "failed"
+        stat["failed"] = 1
+        stat["limitation"] = str(exc)
+        logs.append(f"[fundingwatcher] error: {exc}")
+
+    metrics["fundingwatcher"] = stat
+    return records
+
+
+def probe_restricted_sources(
+    client: httpx.Client,
+    logs: List[str],
+    metrics: Dict[str, Any],
+) -> None:
+    """Verify & record exact access restrictions for non-bulk / login-gated sources without bypassing them."""
+    restricted = [
+        (
+            "mca_data_gov_in",
+            "https://www.data.gov.in/catalog/company-master-data",
+            "Requires OGD login / API key subscription ('Please Login to Subscribe') for bulk dataset download.",
+        ),
+        (
+            "iitm_crest",
+            "https://doms.iitm.ac.in/crest/index.php/data/",
+            "Provides aggregate summary previews only; full dataset requires academic email request or commercial ynos.in trial.",
+        ),
+        (
+            "iitd_fitt",
+            "https://fitt-iitd.in/web/currentstartups",
+            "Public portal pages expose navigation only; startup directory sits behind Accubate login (accubate.fitt-iitd.in).",
+        ),
+    ]
+    for key, url, reason in restricted:
+        try:
+            r = client.get(url, follow_redirects=True, timeout=8.0)
+            metrics[key] = {
+                "source": key,
+                "url": url,
+                "status": "inaccessible_for_bulk",
+                "httpStatus": r.status_code,
+                "limitation": reason,
+            }
+            logs.append(f"[{key}] verified restriction (HTTP {r.status_code}): {reason}")
+        except Exception as exc:
+            metrics[key] = {
+                "source": key,
+                "url": url,
+                "status": "failed",
+                "limitation": f"{reason} (probe error: {exc})",
+            }
+
+
+def collect_delhi_tech_map_vercel(
+    client: httpx.Client,
+    cities: List[str],
+    user_query: str,
+    logs: List[str],
+    metrics: Dict[str, Any],
+) -> List[StartupRecord]:
+    """Source C: https://delhincr-map.vercel.app/ CC-BY-4.0 Open Data CSVs."""
+    org_url = "https://delhincr-map.vercel.app/data/organizations.csv"
+    src_url = "https://delhincr-map.vercel.app/data/sources.csv"
+    stat: Dict[str, Any] = {
+        "source": "delhi_tech_map_vercel",
+        "url": "https://delhincr-map.vercel.app/",
+        "status": "completed",
+        "available": 0,
+        "extracted": 0,
+        "excludedNonCompany": 0,
+        "excludedNonNcr": 0,
+        "excludedByQuery": 0,
+        "failed": 0,
+    }
+    records: List[StartupRecord] = []
+    q_lower = user_query.strip().lower()
+
+    try:
+        r_org = client.get(org_url, follow_redirects=True, timeout=15.0)
+        if r_org.status_code != 200:
+            stat["status"] = "failed"
+            stat["failed"] = 1
+            metrics["delhi_tech_map_vercel"] = stat
+            return records
+
+        sources_by_slug: Dict[str, List[str]] = {}
+        try:
+            r_src = client.get(src_url, follow_redirects=True, timeout=15.0)
+            if r_src.status_code == 200:
+                for row in csv.DictReader(io.StringIO(r_src.text)):
+                    slug = clean_text(row.get("slug"))
+                    u = clean_text(row.get("url"))
+                    if slug and u.startswith("http"):
+                        sources_by_slug.setdefault(slug, [])
+                        if u not in sources_by_slug[slug]:
+                            sources_by_slug[slug].append(u)
+        except Exception:
+            pass
+
+        rows = list(csv.DictReader(io.StringIO(r_org.text)))
+        stat["available"] = len(rows)
+
+        for row in rows:
+            if clean_text(row.get("kind")) != "company":
+                stat["excludedNonCompany"] += 1
+                continue
+
+            raw_city = clean_text(row.get("municipality"))
+            raw_addr = clean_text(row.get("address"))
+            city = detect_ncr_city(f"{raw_city} {raw_addr}")
+            if not city or city not in cities:
+                stat["excludedNonNcr"] += 1
+                continue
+
+            name = clean_text(row.get("name"))
+            if not name:
+                continue
+
+            sectors = clean_text(row.get("sectors")).replace("-", " ")
+            funding_note = clean_text(row.get("funding_note"))
+            if q_lower and q_lower not in f"{name} {sectors} {funding_note} {raw_city}".lower():
+                stat["excludedByQuery"] += 1
+                continue
+
+            slug = clean_text(row.get("slug"))
+            profile_url = clean_text(row.get("profile_url")) or f"https://delhincr-map.vercel.app/c/{slug}"
+            website = normalize_website_url(row.get("website"))
+            industry = _map_industry(sectors)
+            raw_status = clean_text(row.get("status")).lower()
+            op_status = (
+                "verified_active"
+                if raw_status == "active"
+                else ("inactive" if raw_status in ("acquired", "closed", "inactive") else "unknown")
+            )
+
+            stage = detect_stage(funding_note) if funding_note else None
+            amount = detect_amount(funding_note) if funding_note else None
+            extra_sources = sources_by_slug.get(slug, [])
+            all_sources = [profile_url] + [u for u in extra_sources if u != profile_url]
+
+            funding_events: List[FundingEventRecord] = []
+            if funding_note or stage or amount:
+                funding_events.append(
+                    FundingEventRecord(
+                        stage=stage,
+                        amount=amount,
+                        sourceUrl=extra_sources[0] if extra_sources else profile_url,
+                        sourceName="delhincr-map.vercel.app",
+                    )
+                )
+
+            rec = StartupRecord(
+                name=name,
+                location=city,
+                website=website,
+                industry=industry,
+                fundingStage=stage,
+                fundingAmount=amount,
+                operatingStatus=op_status,
+                fundingEvents=funding_events,
+                sourceUrls=all_sources,
+            )
+            rec.set_field_source("location", profile_url, "third_party")
+            if website:
+                rec.set_field_source("website", profile_url, "third_party")
+            records.append(rec)
+
+        stat["extracted"] = len(records)
+        logs.append(
+            f"[delhi_tech_map_vercel] {stat['available']} rows -> {len(records)} NCR companies "
+            f"(excluded: {stat['excludedNonCompany']} non-company, {stat['excludedNonNcr']} non-NCR)"
+        )
+    except Exception as exc:
+        stat["status"] = "failed"
+        stat["failed"] = 1
+        stat["limitation"] = str(exc)
+        logs.append(f"[delhi_tech_map_vercel] error: {exc}")
+
+    metrics["delhi_tech_map_vercel"] = stat
+    return records
+
+
+def collect_indian_startup_map(
+    client: httpx.Client,
+    cities: List[str],
+    user_query: str,
+    logs: List[str],
+    metrics: Dict[str, Any],
+    detail_limit: int = 200,
+) -> List[StartupRecord]:
+    """Source D: https://indianstartupmap.com/ public NCR pages (respects robots.txt Disallow: /api/ and /company/preview)."""
+    stat: Dict[str, Any] = {
+        "source": "indian_startup_map",
+        "url": "https://indianstartupmap.com/",
+        "status": "partial",
+        "limitation": "robots.txt disallows /api/ (453,192 total India register); extracted all NCR companies publicly exposed across permitted city, funded, combo, and pincode HTML pages.",
+        "indexPagesChecked": 0,
+        "indexPagesFailed": 0,
+        "availableOnIndexPages": 0,
+        "extracted": 0,
+        "excludedNonNcr": 0,
+        "excludedByQuery": 0,
+        "detailPagesEnriched": 0,
+    }
+    records_by_slug: Dict[str, StartupRecord] = {}
+    q_lower = user_query.strip().lower()
+
+    # Build list of permitted NCR index URLs from city/funded pages + sitemaps
+    index_urls: List[str] = [
+        "https://indianstartupmap.com/cities/delhi",
+        "https://indianstartupmap.com/cities/gurugram",
+        "https://indianstartupmap.com/cities/noida",
+        "https://indianstartupmap.com/cities/faridabad",
+        "https://indianstartupmap.com/funded/delhi",
+        "https://indianstartupmap.com/funded/gurugram",
+        "https://indianstartupmap.com/funded/noida",
+        "https://indianstartupmap.com/funded/faridabad",
+    ]
+    try:
+        r_combos = client.get("https://indianstartupmap.com/sitemap-combos.xml", timeout=12.0)
+        for loc in re.findall(r"<loc>(.*?)</loc>", r_combos.text):
+            if any(
+                k in loc.lower()
+                for k in ("/cities/delhi/", "/cities/gurugram/", "/cities/noida/", "/cities/faridabad/")
+            ):
+                index_urls.append(loc)
+    except Exception:
+        pass
+
+    try:
+        r_pins = client.get("https://indianstartupmap.com/sitemap-pincodes.xml", timeout=12.0)
+        for loc in re.findall(r"<loc>(.*?)</loc>", r_pins.text):
+            if re.search(r"/(110\d{3}|121\d{3}|122\d{3}|2013\d{2})$", loc):
+                index_urls.append(loc)
+    except Exception:
+        pass
+
+    index_urls = list(dict.fromkeys(index_urls))
+
+    def _fetch_index_page(u: str) -> Tuple[str, Optional[str]]:
+        try:
+            with httpx.Client(headers={"User-Agent": "Mozilla/5.0"}, timeout=10.0) as c:
+                r = c.get(u, follow_redirects=True)
+                return (u, r.text) if r.status_code == 200 else (u, None)
+        except Exception:
+            return u, None
+
+    page_results: List[Tuple[str, Optional[str]]] = []
+    with ThreadPoolExecutor(max_workers=14) as pool:
+        for res in pool.map(_fetch_index_page, index_urls):
+            page_results.append(res)
+
+    seen_raw_slugs = set()
+    for page_url, html in page_results:
+        if not html:
+            stat["indexPagesFailed"] += 1
+            continue
+        stat["indexPagesChecked"] += 1
+        soup = BeautifulSoup(html, "lxml")
+
+        for a in soup.find_all("a", href=True):
+            href = a["href"].strip()
+            if not href.startswith("/company/") or "/company/preview" in href:
+                continue
+            slug = href.split("/company/")[-1].strip("/")
+            if not slug or slug in seen_raw_slugs:
+                continue
+            seen_raw_slugs.add(slug)
+
+            card = a.parent.parent if a.parent and a.parent.parent else a.parent
+            if not card:
+                continue
+            parts = [clean_text(x) for x in card.get_text("\n", strip=True).split("\n") if clean_text(x)]
+            if len(parts) < 2:
+                continue
+
+            # Typical card: ['DPIIT', 'SENSORISE DIGITAL SERVICES PRIVATE LIMITED', 'Delhi, Delhi · est 2015', 'IT Services', 'EarlyTraction', '6/6']
+            name = None
+            loc_line = ""
+            sector_line = ""
+            stage_line = ""
+            for p in parts:
+                if p in ("DPIIT", "Seed Fund") or re.match(r"^\d+/\d+$", p):
+                    continue
+                if not name:
+                    name = p
+                elif "·" in p or "," in p and not loc_line:
+                    loc_line = p
+                elif not sector_line:
+                    sector_line = p
+                elif not stage_line:
+                    stage_line = p
+
+            if not name or len(name) < 2:
+                continue
+
+            city = detect_ncr_city(loc_line)
+            if not city or city not in cities:
+                stat["excludedNonNcr"] += 1
+                continue
+
+            if q_lower and q_lower not in f"{name} {sector_line} {loc_line}".lower():
+                stat["excludedByQuery"] += 1
+                continue
+
+            listing_url = f"https://indianstartupmap.com/company/{slug}"
+            industry = _map_industry(sector_line) if sector_line else None
+            stage = stage_line if stage_line and stage_line.lower() not in ("unknown", "unverified") else None
+
+            rec = StartupRecord(
+                name=name,
+                location=city,
+                industry=industry,
+                fundingStage=stage,
+                operatingStatus="unknown",
+                sourceUrls=[listing_url],
+            )
+            rec.set_field_source("location", listing_url, "third_party")
+            if industry:
+                rec.set_field_source("industry", listing_url, "third_party")
+            records_by_slug[slug] = rec
+
+    stat["availableOnIndexPages"] = len(seen_raw_slugs)
+    stat["extracted"] = len(records_by_slug)
+
+    # Optionally fetch a batch of /company/<slug> detail pages to extract CIN and official website
+    if detail_limit > 0 and records_by_slug:
+        detail_slugs = list(records_by_slug.keys())[:detail_limit]
+
+        def _fetch_detail(slug: str) -> Tuple[str, Optional[str], Optional[str], Optional[str]]:
+            u = f"https://indianstartupmap.com/company/{slug}"
+            try:
+                with httpx.Client(headers={"User-Agent": "Mozilla/5.0"}, timeout=8.0) as c:
+                    r = c.get(u, follow_redirects=True)
+                    if r.status_code != 200:
+                        return slug, None, None, None
+                    cins = re.findall(r"\b([UL]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6})\b", r.text)
+                    cin_val = cins[0] if cins else None
+                    s = BeautifulSoup(r.text, "lxml")
+                    web_val = None
+                    for a in s.find_all("a", href=True):
+                        txt = clean_text(a.get_text(" ", strip=True)).lower()
+                        href = a["href"].strip()
+                        if txt.startswith("visit ") and href.startswith("http"):
+                            web_val = normalize_website_url(href)
+                            break
+                    # Check if address confirms Greater Noida specifically
+                    addr_city = detect_ncr_city(s.get_text(" ", strip=True)[:2500])
+                    return slug, cin_val, web_val, addr_city
+            except Exception:
+                return slug, None, None, None
+
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            for slug, cin_val, web_val, addr_city in pool.map(_fetch_detail, detail_slugs):
+                rec = records_by_slug.get(slug)
+                if not rec:
+                    continue
+                u = f"https://indianstartupmap.com/company/{slug}"
+                if cin_val:
+                    rec.cin = cin_val
+                    rec.set_field_source("cin", u, "third_party")
+                if web_val:
+                    rec.website = web_val
+                    rec.set_field_source("website", u, "third_party")
+                if addr_city and addr_city == "Greater Noida" and "Greater Noida" in cities:
+                    rec.location = "Greater Noida"
+                if cin_val or web_val:
+                    stat["detailPagesEnriched"] += 1
+
+    logs.append(
+        f"[indian_startup_map] checked {stat['indexPagesChecked']} NCR pages -> "
+        f"{stat['availableOnIndexPages']} unique slugs -> {stat['extracted']} NCR companies "
+        f"(excluded {stat['excludedNonNcr']} non-NCR e.g. Ghaziabad; enriched {stat['detailPagesEnriched']} detail pages)"
+    )
+    metrics["indian_startup_map"] = stat
+    return list(records_by_slug.values())

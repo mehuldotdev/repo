@@ -39,3 +39,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# python collector
+collector/.venv/
+collector/__pycache__/
+**/__pycache__/

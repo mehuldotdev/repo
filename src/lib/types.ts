@@ -1,0 +1,111 @@
+export const NCR_CITIES = [
+  "Delhi",
+  "Gurugram",
+  "Noida",
+  "Faridabad",
+  "Greater Noida",
+] as const;
+
+export type NcrCity = (typeof NCR_CITIES)[number];
+
+export const SOURCES_CATALOG = [
+  { id: "google_news", label: "Google News RSS (5 Cities)" },
+  { id: "delhi_startup_map", label: "Delhi Startup Map" },
+  { id: "delhi_ncr_startup_map", label: "Delhi NCR Startup Map" },
+  { id: "delhi_tech_map_vercel", label: "Delhi Tech Map (Open Data)" },
+  { id: "indian_startup_map", label: "Indian Startup Map (NCR)" },
+  { id: "yc_directory", label: "Y Combinator (Full Dataset)" },
+  { id: "mantis", label: "Mantis Delhi NCR" },
+  { id: "fundingwatcher", label: "FundingWatcher India" },
+  { id: "entrackr", label: "Entrackr" },
+  { id: "inc42", label: "Inc42" },
+  { id: "yourstory", label: "YourStory" },
+  { id: "vc_portfolios", label: "VC Portfolios" },
+  { id: "startup_india", label: "Startup India" },
+] as const;
+
+export interface FundingEventItem {
+  id: string;
+  startupId: string;
+  stage: string | null;
+  amount: string | null;
+  announcedAt: string | null;
+  investors: string[];
+  sourceUrl: string;
+  sourceName: string | null;
+  collectedAt: string;
+}
+
+export interface JobOpeningItem {
+  id: string;
+  startupId: string;
+  title: string;
+  roleType: string;
+  classification:
+    | "verified_active"
+    | "recent_announcement"
+    | "historical"
+    | "potential_signal"
+    | string;
+  location: string | null;
+  url: string | null;
+  sourceUrl: string;
+  postedDate: string | null;
+  discoveredAt: string;
+}
+
+export interface StartupItem {
+  id: string;
+  name: string;
+  normalizedName: string;
+  domain: string | null;
+  cin: string | null;
+  website: string | null;
+  location: string;
+  industry: string | null;
+  description: string | null;
+  founders: string[];
+  fundingStage: string | null;
+  fundingAmount: string | null;
+  fundingDate: string | null;
+  investors: string[];
+  careersUrl: string | null;
+  operatingStatus: "verified_active" | "inactive" | "unknown" | string;
+  sourceUrls: string[];
+  fieldSources: Record<
+    string,
+    { sourceUrl: string; sourceType: string; collectedAt: string }
+  > | null;
+  lastEnrichedAt: string | null;
+  lastEnrichStatus: string | null;
+  lastVerifiedAt: string;
+  updatedAt: string;
+  openings: JobOpeningItem[];
+  fundingEvents?: FundingEventItem[];
+}
+
+export interface ScoutRunItem {
+  id: string;
+  sources: string[];
+  cities: string[];
+  query: string | null;
+  status: string;
+  itemsDiscovered: number;
+  itemsUpserted: number;
+  metrics: Record<string, unknown> | null;
+  errorSummary: string | null;
+  logs: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface StartupsResponse {
+  startups: StartupItem[];
+  total: number;
+  facets: {
+    locations: { value: string; count: number }[];
+    industries: { value: string; count: number }[];
+    stages: { value: string; count: number }[];
+  };
+  recentRuns: ScoutRunItem[];
+}
