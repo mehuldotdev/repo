@@ -1,0 +1,44 @@
+name: NCR Startup Scout Refresh
+
+on:
+  schedule:
+    # Daily at 00:30 UTC (06:00 IST)
+    - cron: "30 0 * * *"
+  workflow_dispatch:
+
+jobs:
+  scout-refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Node dependencies & generate Prisma Client
+        run: |
+          npm ci
+          npx prisma generate
+
+      - name: Install Python collector dependencies
+        run: |
+          python3 -m venv collector/.venv
+          collector/.venv/bin/pip install --upgrade pip
+          collector/.venv/bin/pip install -r collector/requirements.txt
+          collector/.venv/bin/playwright install chromium
+
+      - name: Run NCR Startup Scout ingestion
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: npx --yes tsx scripts/ingest.ts
