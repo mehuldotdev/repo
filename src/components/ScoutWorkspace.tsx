@@ -55,12 +55,16 @@ function formatSourceLabel(url: string | null): string {
 }
 
 const JOB_TERM_PRESETS = [
-  { label: "All Roles", q: "", roleType: "" },
-  { label: "Backend Intern", q: "backend intern", roleType: "" },
-  { label: "Software Intern", q: "software intern", roleType: "" },
-  { label: "Frontend / Fullstack", q: "", roleType: "frontend,fullstack" },
-  { label: "AI / ML", q: "", roleType: "ai_ml" },
-  { label: "Fresher", q: "", roleType: "fresher" },
+  { label: "AI Intern", terms: "ai intern" },
+  { label: "Backend Intern", terms: "backend intern" },
+  { label: "Software Dev Intern", terms: "software dev intern, software developer intern" },
+  { label: "Software Intern", terms: "software intern" },
+  { label: "Dev Intern", terms: "dev intern, developer intern" },
+  { label: "SDE Intern", terms: "sde intern" },
+  { label: "Fullstack Intern", terms: "fullstack intern, full stack intern" },
+  { label: "Frontend Intern", terms: "frontend intern" },
+  { label: "ML / Data Intern", terms: "ml intern, data intern" },
+  { label: "Fresher / Grad", terms: "fresher, graduate" },
 ];
 
 export function ScoutWorkspace() {
@@ -75,7 +79,7 @@ export function ScoutWorkspace() {
   const [jobsError, setJobsError] = useState<string | null>(null);
   const [jobQuery, setJobQuery] = useState("");
   const [debouncedJobQuery, setDebouncedJobQuery] = useState("");
-  const [jobRoleType, setJobRoleType] = useState("");
+  const [selectedJobPresets, setSelectedJobPresets] = useState<string[]>([]);
   const [jobSource, setJobSource] = useState("");
   const [jobsSyncing, setJobsSyncing] = useState(false);
   const [jobsSyncNotice, setJobsSyncNotice] = useState<string | null>(null);
@@ -147,6 +151,15 @@ export function ScoutWorkspace() {
     setJobsReloadTick((t) => t + 1);
   }, []);
 
+  const combinedJobQuery = [
+    ...selectedJobPresets
+      .map((label) => JOB_TERM_PRESETS.find((p) => p.label === label)?.terms ?? "")
+      .filter(Boolean),
+    debouncedJobQuery.trim(),
+  ]
+    .filter(Boolean)
+    .join(", ");
+
   const syncLiveJobsNow = useCallback(async () => {
     setJobsSyncing(true);
     setJobsSyncNotice(null);
@@ -156,7 +169,7 @@ export function ScoutWorkspace() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           cities: selectedCity ? [selectedCity] : [...NCR_CITIES],
-          query: debouncedJobQuery,
+          query: combinedJobQuery,
         }),
       });
       const json = await res.json();
@@ -172,15 +185,14 @@ export function ScoutWorkspace() {
     } finally {
       setJobsSyncing(false);
     }
-  }, [selectedCity, debouncedJobQuery]);
+  }, [selectedCity, combinedJobQuery]);
 
   useEffect(() => {
     if (activeView !== "jobs") return;
     let cancelled = false;
     const sp = new URLSearchParams();
-    if (debouncedJobQuery.trim()) sp.set("q", debouncedJobQuery.trim());
+    if (combinedJobQuery) sp.set("q", combinedJobQuery);
     if (selectedCity) sp.set("location", selectedCity);
-    if (jobRoleType) sp.set("roleType", jobRoleType);
     if (jobSource) sp.set("source", jobSource);
     fetch(`/api/jobs?${sp.toString()}`, { cache: "no-store" })
       .then(async (res) => {
@@ -204,7 +216,7 @@ export function ScoutWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, [activeView, debouncedJobQuery, selectedCity, jobRoleType, jobSource, jobsReloadTick]);
+  }, [activeView, combinedJobQuery, selectedCity, jobSource, jobsReloadTick]);
 
   useEffect(() => {
     let cancelled = false;
@@ -479,7 +491,7 @@ export function ScoutWorkspace() {
                     type="text"
                     value={jobQuery}
                     onChange={(e) => setJobQuery(e.target.value)}
-                    placeholder="Filter live jobs by term (e.g. backend intern, software intern, node, ai)..."
+                    placeholder="Multiple keywords separated by commas (e.g. AI intern, software dev intern, backend intern)..."
                     className="w-full rounded-md border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
                   />
                 </div>
@@ -514,16 +526,22 @@ export function ScoutWorkspace() {
 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-medium text-slate-400 mr-0.5">
+                    Multi-select:
+                  </span>
                   {JOB_TERM_PRESETS.map((preset) => {
-                    const active = jobQuery === preset.q && jobRoleType === preset.roleType;
+                    const active = selectedJobPresets.includes(preset.label);
                     return (
                       <button
                         key={preset.label}
                         type="button"
-                        onClick={() => {
-                          setJobQuery(preset.q);
-                          setJobRoleType(preset.roleType);
-                        }}
+                        onClick={() =>
+                          setSelectedJobPresets((prev) =>
+                            prev.includes(preset.label)
+                              ? prev.filter((x) => x !== preset.label)
+                              : [...prev, preset.label]
+                          )
+                        }
                         className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
                           active
                             ? "border-blue-600 bg-blue-50 text-blue-700"
@@ -534,10 +552,24 @@ export function ScoutWorkspace() {
                       </button>
                     );
                   })}
+                  {(selectedJobPresets.length > 0 || jobQuery || jobSource) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedJobPresets([]);
+                        setJobQuery("");
+                        setJobSource("");
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                    >
+                      <X className="h-3 w-3" />
+                      Clear
+                    </button>
+                  )}
                 </div>
                 {jobsData?.lastJobRun?.finishedAt && (
                   <span className="text-[11px] text-slate-500">
-                    Last job sync: {formatShortDate(jobsData.lastJobRun.finishedAt)}
+                    Auto-syncs every 20m • Last sync: {formatShortDate(jobsData.lastJobRun.finishedAt)}
                   </span>
                 )}
               </div>

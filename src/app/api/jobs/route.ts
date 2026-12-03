@@ -86,19 +86,31 @@ export async function GET(request: NextRequest) {
   }
 
   if (q) {
-    const tokens = q.split(/\s+/).filter(Boolean);
-    for (const token of tokens) {
+    // Comma-separated phrases are ORed together; whitespace tokens inside a phrase are ANDed.
+    const phrases = q
+      .split(",")
+      .map((p) => p.trim())
+      .filter(Boolean);
+
+    if (phrases.length > 0) {
+      const phraseConditions: Prisma.JobOpeningWhereInput[] = phrases.map((phrase) => {
+        const tokens = phrase.split(/\s+/).filter(Boolean);
+        return {
+          AND: tokens.map((token) => ({
+            OR: [
+              { title: { contains: token, mode: "insensitive" } },
+              { roleType: { contains: token, mode: "insensitive" } },
+              { location: { contains: token, mode: "insensitive" } },
+              { startup: { name: { contains: token, mode: "insensitive" } } },
+              { startup: { industry: { contains: token, mode: "insensitive" } } },
+            ],
+          })),
+        };
+      });
+
       where.AND = [
         ...(Array.isArray(where.AND) ? where.AND : []),
-        {
-          OR: [
-            { title: { contains: token, mode: "insensitive" } },
-            { roleType: { contains: token, mode: "insensitive" } },
-            { location: { contains: token, mode: "insensitive" } },
-            { startup: { name: { contains: token, mode: "insensitive" } } },
-            { startup: { industry: { contains: token, mode: "insensitive" } } },
-          ],
-        },
+        { OR: phraseConditions },
       ];
     }
   }

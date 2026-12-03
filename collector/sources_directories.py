@@ -1419,14 +1419,17 @@ def collect_linkedin_jobs(
         "extracted": 0,
         "failed": 0,
     }
-    search_terms = [query.strip()] if query.strip() else ["backend intern", "software intern"]
+    if query.strip():
+        search_terms = [clean_text(t) for t in query.split(",") if clean_text(t)][:5]
+    else:
+        search_terms = ["backend intern", "software intern", "ai intern", "software developer intern"]
     records_by_norm: Dict[str, StartupRecord] = {}
     seen_urls: set[str] = set()
     today_iso = datetime.now(timezone.utc).date().isoformat()
 
     for idx, term in enumerate(search_terms):
         if idx > 0:
-            time.sleep(2.5)
+            time.sleep(3.0)
         try:
             params = {
                 "keywords": term,
@@ -1437,7 +1440,7 @@ def collect_linkedin_jobs(
             }
             resp = client.get(endpoint, params=params, timeout=12.0, follow_redirects=True)
             if resp.status_code == 429:
-                time.sleep(4.0)
+                time.sleep(5.0)
                 resp = client.get(endpoint, params=params, timeout=12.0, follow_redirects=True)
             if resp.status_code != 200:
                 stat["failed"] += 1
@@ -1547,7 +1550,10 @@ def collect_unstop_jobs(
         "extracted": 0,
         "failed": 0,
     }
-    search_terms = [query.strip()] if query.strip() else ["backend", "software"]
+    if query.strip():
+        search_terms = [clean_text(t) for t in query.split(",") if clean_text(t)][:5]
+    else:
+        search_terms = ["backend", "software", "ai", "developer"]
     records_by_norm: Dict[str, StartupRecord] = {}
     seen_urls: set[str] = set()
     today_iso = datetime.now(timezone.utc).date().isoformat()
