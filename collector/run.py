@@ -28,6 +28,7 @@ from sources_directories import (
     collect_delhi_ncr_startup_map,
     collect_delhi_startup_map,
     collect_delhi_tech_map_vercel,
+    collect_devsunite,
     collect_fundingwatcher,
     collect_indian_startup_map,
     collect_mantis,
@@ -49,6 +50,7 @@ ALL_SOURCES = [
     "yourstory",
     "vc_portfolios",
     "startup_india",
+    "devsunite",
 ]
 
 
@@ -216,6 +218,11 @@ def main() -> None:
             if "fundingwatcher" in sources:
                 raw_records.extend(
                     collect_fundingwatcher(client, cities, args.query, logs, source_metrics)
+                )
+
+            if "devsunite" in sources:
+                raw_records.extend(
+                    collect_devsunite(client, cities, args.query, logs, source_metrics)
                 )
 
             if "google_news" in sources:

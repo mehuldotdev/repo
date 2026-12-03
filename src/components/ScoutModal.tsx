@@ -28,6 +28,7 @@ export function ScoutModal({
     "entrackr",
     "inc42",
     "yourstory",
+    "devsunite",
   ]);
   const [query, setQuery] = useState("");
   const [maxTotal, setMaxTotal] = useState(0); // 0 = all available

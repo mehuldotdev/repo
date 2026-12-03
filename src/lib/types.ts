@@ -22,6 +22,7 @@ export const SOURCES_CATALOG = [
   { id: "yourstory", label: "YourStory" },
   { id: "vc_portfolios", label: "VC Portfolios" },
   { id: "startup_india", label: "Startup India" },
+  { id: "devsunite", label: "DevsUnite (Delhi NCR Jobs)" },
 ] as const;
 
 export interface FundingEventItem {

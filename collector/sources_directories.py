@@ -1069,3 +1069,116 @@ def collect_indian_startup_map(
     )
     metrics["indian_startup_map"] = stat
     return list(records_by_slug.values())
+
+
+def _infer_devsunite_role_type(title: str, exp: str) -> str:
+    lower = title.lower()
+    if "intern" in lower or "internship" in lower:
+        return "internship"
+    if "full stack" in lower or "fullstack" in lower or "full-stack" in lower:
+        return "fullstack"
+    if "frontend" in lower or "front-end" in lower or "react" in lower or "ui/ux" in lower or "ux ui" in lower:
+        return "frontend"
+    if "backend" in lower or "back-end" in lower or "node.js" in lower:
+        return "backend"
+    if any(k in lower for k in ("ai", "ml", "machine learning", "data", "computer vision", "quant")):
+        return "ai_ml"
+    if "0-1" in exp or "0-2" in exp or "fresher" in lower:
+        return "fresher"
+    return "swe"
+
+
+def collect_devsunite(
+    client: httpx.Client,
+    cities: List[str],
+    query: str,
+    logs: List[str],
+    metrics: Dict[str, Any],
+) -> List[StartupRecord]:
+    """Collect Delhi NCR startups and their active tech job openings from DevsUnite."""
+    source_url = "https://devsunite.com/jobs-in-delhi-ncr.md"
+    stat: Dict[str, Any] = {
+        "source": "devsunite",
+        "status": "ok",
+        "discovered": 0,
+        "errors": 0,
+        "url": source_url,
+    }
+    records_by_norm: Dict[str, StartupRecord] = {}
+    q = query.strip().lower()
+    line_re = re.compile(
+        r"^- \[(.+) at ([^\]\n]+?)\]\((https://devsunite\.com/jobs/[^\)]+)\) - (.+?)(?:, posted (\d{4}-\d{2}-\d{2}))?$"
+    )
+
+    try:
+        resp = client.get(source_url, timeout=15.0, follow_redirects=True)
+        resp.raise_for_status()
+        lines = resp.text.splitlines()
+        parsed_jobs = 0
+
+        for line in lines:
+            m = line_re.match(line.strip())
+            if not m:
+                continue
+
+            title = clean_text(m.group(1))
+            company = clean_text(m.group(2))
+            job_url = m.group(3).strip()
+            meta = clean_text(m.group(4))
+            posted_date = m.group(5)
+
+            if not title or not company:
+                continue
+
+            meta_lower = meta.lower()
+            if any(bad in meta_lower for bad in ("canada", "ontario", "united states", "united kingdom")):
+                continue
+
+            city = detect_ncr_city(meta)
+            if not city or (cities and city not in cities):
+                continue
+
+            if q and q not in title.lower() and q not in company.lower() and q not in meta_lower:
+                continue
+
+            parsed_jobs += 1
+            norm = normalize_company_name(company)
+            if not norm:
+                continue
+
+            job = JobRecord(
+                title=title,
+                roleType=_infer_devsunite_role_type(title, meta),
+                sourceUrl=source_url,
+                classification="verified_active",
+                location=city,
+                url=job_url,
+                postedDate=posted_date,
+            )
+
+            if norm in records_by_norm:
+                rec = records_by_norm[norm]
+                if not any(j.url == job.url for j in rec.openings):
+                    rec.openings.append(job)
+            else:
+                records_by_norm[norm] = StartupRecord(
+                    name=company,
+                    location=city,
+                    careersUrl="https://devsunite.com/jobs-in-delhi-ncr",
+                    operatingStatus="verified_active",
+                    openings=[job],
+                    sourceUrls=[source_url, job_url],
+                )
+
+        stat["discovered"] = len(records_by_norm)
+        logs.append(
+            f"[devsunite] parsed {parsed_jobs} NCR jobs -> {len(records_by_norm)} startups"
+        )
+    except Exception as exc:
+        stat["status"] = "error"
+        stat["errors"] = 1
+        stat["error"] = str(exc)
+        logs.append(f"[devsunite] error: {exc}")
+
+    metrics["devsunite"] = stat
+    return list(records_by_norm.values())
