@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import io
 import json
 import re
+import time
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urljoin
 
@@ -1398,4 +1399,237 @@ def collect_useastra(
     stat["extracted"] = len(records_by_norm)
     logs.append(f"[useastra] scanned {stat['discovered']} NCR company cards -> {len(records_by_norm)} tech companies")
     metrics["useastra"] = stat
+    return list(records_by_norm.values())
+
+
+def collect_linkedin_jobs(
+    client: httpx.Client,
+    cities: List[str],
+    query: str,
+    logs: List[str],
+    metrics: Dict[str, Any],
+) -> List[StartupRecord]:
+    """Collect live Delhi NCR tech/intern job listings from LinkedIn's public guest jobs endpoint."""
+    endpoint = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
+    stat: Dict[str, Any] = {
+        "source": "linkedin_jobs",
+        "url": "https://www.linkedin.com/jobs/search/?location=Delhi%20NCR%2C%20India",
+        "status": "ok",
+        "discovered": 0,
+        "extracted": 0,
+        "failed": 0,
+    }
+    search_terms = [query.strip()] if query.strip() else ["backend intern", "software intern"]
+    records_by_norm: Dict[str, StartupRecord] = {}
+    seen_urls: set[str] = set()
+    today_iso = datetime.now(timezone.utc).date().isoformat()
+
+    for idx, term in enumerate(search_terms):
+        if idx > 0:
+            time.sleep(2.5)
+        try:
+            params = {
+                "keywords": term,
+                "location": "Delhi NCR, India",
+                "f_TPR": "r604800",
+                "sortBy": "DD",
+                "start": "0",
+            }
+            resp = client.get(endpoint, params=params, timeout=12.0, follow_redirects=True)
+            if resp.status_code == 429:
+                time.sleep(4.0)
+                resp = client.get(endpoint, params=params, timeout=12.0, follow_redirects=True)
+            if resp.status_code != 200:
+                stat["failed"] += 1
+                logs.append(f"[linkedin_jobs] '{term}' returned HTTP {resp.status_code}")
+                continue
+
+            soup = BeautifulSoup(resp.text, "lxml")
+            cards = soup.select("li")
+            stat["discovered"] += len(cards)
+
+            for li in cards:
+                t_el = li.select_one(".base-search-card__title")
+                c_el = li.select_one(".base-search-card__subtitle")
+                l_el = li.select_one(".job-search-card__location")
+                d_el = li.select_one("time")
+                a_el = li.select_one("a.base-card__full-link, a[href*='/jobs/view/']")
+
+                title = clean_text(t_el.get_text(" ", strip=True)) if t_el else ""
+                company = clean_text(c_el.get_text(" ", strip=True)) if c_el else ""
+                raw_loc = clean_text(l_el.get_text(" ", strip=True)) if l_el else ""
+                posted_date = parse_date_to_iso(d_el.get("datetime")) if d_el and d_el.get("datetime") else today_iso
+                raw_href = (a_el.get("href") or "").strip() if a_el else ""
+                job_url = raw_href.split("?")[0] if raw_href else ""
+
+                if not title or not company or not job_url:
+                    continue
+                if job_url in seen_urls:
+                    continue
+
+                city = detect_ncr_city(raw_loc)
+                if not city and "ncr" in raw_loc.lower():
+                    city = "Delhi" if (not cities or "Delhi" in cities) else cities[0]
+                if not city or (cities and city not in cities):
+                    continue
+
+                seen_urls.add(job_url)
+                norm = normalize_company_name(company)
+                if not norm:
+                    continue
+
+                lower_t = title.lower()
+                if any(k in lower_t for k in ("backend", "back-end", "node.js", "django", "golang", "fastapi")):
+                    role_type = "backend"
+                elif any(k in lower_t for k in ("full stack", "fullstack", "full-stack")):
+                    role_type = "fullstack"
+                elif any(k in lower_t for k in ("frontend", "front-end", "react", "next.js")):
+                    role_type = "frontend"
+                elif any(k in lower_t for k in ("ai", "ml", "machine learning", "vision", "data")):
+                    role_type = "ai_ml"
+                elif "intern" in lower_t:
+                    role_type = "internship"
+                else:
+                    role_type = "fresher"
+
+                industry = "AI & SaaS" if role_type == "ai_ml" else (detect_industry(title) or "Software & Tech")
+                job = JobRecord(
+                    title=title,
+                    roleType=role_type,
+                    sourceUrl=stat["url"],
+                    classification="verified_active",
+                    location=city,
+                    url=job_url,
+                    postedDate=posted_date,
+                )
+
+                if norm in records_by_norm:
+                    rec = records_by_norm[norm]
+                    if not any(j.url == job.url for j in rec.openings):
+                        rec.openings.append(job)
+                else:
+                    rec = StartupRecord(
+                        name=company,
+                        location=city,
+                        industry=industry,
+                        description=f"Live LinkedIn NCR job posting: {title} ({raw_loc})",
+                        careersUrl=job_url,
+                        operatingStatus="verified_active",
+                        openings=[job],
+                        sourceUrls=[stat["url"], job_url],
+                    )
+                    rec.set_field_source("location", job_url, "third_party")
+                    records_by_norm[norm] = rec
+        except Exception as exc:
+            stat["failed"] += 1
+            logs.append(f"[linkedin_jobs:{term}] error: {exc}")
+
+    stat["extracted"] = len(records_by_norm)
+    logs.append(f"[linkedin_jobs] scanned {stat['discovered']} LinkedIn NCR cards -> {len(records_by_norm)} tech companies ({len(seen_urls)} jobs)")
+    metrics["linkedin_jobs"] = stat
+    return list(records_by_norm.values())
+
+
+def collect_unstop_jobs(
+    client: httpx.Client,
+    cities: List[str],
+    query: str,
+    logs: List[str],
+    metrics: Dict[str, Any],
+) -> List[StartupRecord]:
+    """Collect Delhi NCR tech internships from Unstop's public opportunity search API."""
+    api_url = "https://unstop.com/api/public/opportunity/search-result"
+    stat: Dict[str, Any] = {
+        "source": "unstop_jobs",
+        "url": "https://unstop.com/internships",
+        "status": "ok",
+        "discovered": 0,
+        "extracted": 0,
+        "failed": 0,
+    }
+    search_terms = [query.strip()] if query.strip() else ["backend", "software"]
+    records_by_norm: Dict[str, StartupRecord] = {}
+    seen_urls: set[str] = set()
+    today_iso = datetime.now(timezone.utc).date().isoformat()
+
+    for term in search_terms:
+        try:
+            resp = client.get(
+                api_url,
+                params={"opportunity": "internships", "searchTerm": term, "per_page": 30},
+                timeout=12.0,
+                follow_redirects=True,
+            )
+            if resp.status_code != 200:
+                stat["failed"] += 1
+                continue
+            items = resp.json().get("data", {}).get("data", []) or []
+            stat["discovered"] += len(items)
+
+            for it in items:
+                title = clean_text(it.get("title"))
+                org = it.get("organisation") or {}
+                company = clean_text(org.get("name"))
+                job_url = (it.get("seo_url") or "").strip()
+                if job_url and not job_url.startswith("http"):
+                    job_url = urljoin("https://unstop.com/", job_url)
+                if not title or not company or not job_url or job_url in seen_urls:
+                    continue
+
+                locs = it.get("locations") or []
+                loc_text = " ".join(
+                    f"{l.get('city', '')} {l.get('state', '')}" for l in locs if isinstance(l, dict)
+                )
+                city = detect_ncr_city(f"{loc_text} {title}")
+                if not city or (cities and city not in cities):
+                    continue
+
+                seen_urls.add(job_url)
+                norm = normalize_company_name(company)
+                if not norm:
+                    continue
+
+                posted_date = (
+                    parse_date_to_iso(it.get("updated_at") or it.get("start_date"))
+                    or today_iso
+                )
+                lower_t = title.lower()
+                role_type = (
+                    "backend"
+                    if "backend" in lower_t
+                    else ("frontend" if "frontend" in lower_t else ("fullstack" if "full" in lower_t else "internship"))
+                )
+                job = JobRecord(
+                    title=title,
+                    roleType=role_type,
+                    sourceUrl=stat["url"],
+                    classification="verified_active",
+                    location=city,
+                    url=job_url,
+                    postedDate=posted_date,
+                )
+                if norm in records_by_norm:
+                    rec = records_by_norm[norm]
+                    if not any(j.url == job.url for j in rec.openings):
+                        rec.openings.append(job)
+                else:
+                    rec = StartupRecord(
+                        name=company,
+                        location=city,
+                        industry=detect_industry(title) or "Software & Tech",
+                        description=f"Unstop NCR internship: {title}",
+                        careersUrl=job_url,
+                        operatingStatus="verified_active",
+                        openings=[job],
+                        sourceUrls=[stat["url"], job_url],
+                    )
+                    rec.set_field_source("location", job_url, "third_party")
+                    records_by_norm[norm] = rec
+        except Exception as exc:
+            stat["failed"] += 1
+            logs.append(f"[unstop_jobs:{term}] error: {exc}")
+
+    stat["extracted"] = len(records_by_norm)
+    logs.append(f"[unstop_jobs] scanned {stat['discovered']} Unstop listings -> {len(records_by_norm)} NCR tech companies")
+    metrics["unstop_jobs"] = stat
     return list(records_by_norm.values())

@@ -1,0 +1,54 @@
+name: NCR Live Jobs Pulse
+
+on:
+  schedule:
+    # Every 20 minutes
+    - cron: "*/20 * * * *"
+  workflow_dispatch:
+    inputs:
+      cities:
+        description: "Comma-separated NCR cities"
+        required: false
+        default: "Delhi,Gurugram,Noida,Faridabad,Greater Noida"
+      query:
+        description: "Optional job search term (e.g. backend intern)"
+        required: false
+        default: ""
+
+jobs:
+  jobs-pulse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Node dependencies & generate Prisma Client
+        run: |
+          npm ci
+          npx prisma generate
+
+      - name: Install lightweight Python deps
+        run: |
+          python3 -m venv collector/.venv
+          collector/.venv/bin/pip install httpx beautifulsoup4 lxml feedparser
+
+      - name: Sync live NCR job listings
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SCOUT_CITIES: ${{ inputs.cities }}
+          SCOUT_QUERY: ${{ inputs.query }}
+          SCOUT_SINCE_DATE: "2026-06-01"
+        run: npx --yes tsx scripts/ingest-jobs.ts

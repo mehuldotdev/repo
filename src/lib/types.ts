@@ -29,6 +29,8 @@ export const SOURCES_CATALOG = [
   { id: "useastra", label: "Astra (NCR Hiring)" },
   { id: "economictimes", label: "Economic Times Startups" },
   { id: "livemint", label: "LiveMint Tech & Companies" },
+  { id: "linkedin_jobs", label: "LinkedIn Live Jobs (NCR)" },
+  { id: "unstop_jobs", label: "Unstop NCR Internships" },
 ] as const;
 
 export interface FundingEventItem {
@@ -115,4 +117,27 @@ export interface StartupsResponse {
     stages: { value: string; count: number }[];
   };
   recentRuns: ScoutRunItem[];
+}
+
+export interface LiveJobItem extends JobOpeningItem {
+  startup: {
+    id: string;
+    name: string;
+    website: string | null;
+    domain: string | null;
+    location: string;
+    industry: string | null;
+    fundingStage: string | null;
+    fundingAmount: string | null;
+  };
+}
+
+export interface LiveJobsResponse {
+  jobs: LiveJobItem[];
+  total: number;
+  lastJobRun: {
+    finishedAt: string | null;
+    itemsUpserted: number;
+    sources: string[];
+  } | null;
 }

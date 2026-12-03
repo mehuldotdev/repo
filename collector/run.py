@@ -34,7 +34,9 @@ from sources_directories import (
     collect_fundingwatcher,
     collect_growthlist,
     collect_indian_startup_map,
+    collect_linkedin_jobs,
     collect_mantis,
+    collect_unstop_jobs,
     collect_useastra,
     collect_yc_directory,
     probe_restricted_sources,
@@ -61,6 +63,8 @@ ALL_SOURCES = [
     "useastra",
     "economictimes",
     "livemint",
+    "linkedin_jobs",
+    "unstop_jobs",
 ]
 
 
@@ -331,6 +335,16 @@ def main() -> None:
             if "useastra" in sources:
                 raw_records.extend(
                     collect_useastra(client, cities, args.query, logs, source_metrics)
+                )
+
+            if "linkedin_jobs" in sources:
+                raw_records.extend(
+                    collect_linkedin_jobs(client, cities, args.query, logs, source_metrics)
+                )
+
+            if "unstop_jobs" in sources:
+                raw_records.extend(
+                    collect_unstop_jobs(client, cities, args.query, logs, source_metrics)
                 )
 
             probe_restricted_sources(client, logs, source_metrics)

@@ -7,6 +7,8 @@ async function main() {
     "startuptalky",
     "growthlist",
     "useastra",
+    "linkedin_jobs",
+    "unstop_jobs",
     "devsunite",
     "fundingwatcher",
     "mantis",

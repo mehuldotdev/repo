@@ -35,6 +35,8 @@ export function ScoutModal({
     "useastra",
     "economictimes",
     "livemint",
+    "linkedin_jobs",
+    "unstop_jobs",
   ]);
   const [query, setQuery] = useState("");
   const [sinceDate, setSinceDate] = useState("2026-06-01");

@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "jobs:sync": "tsx scripts/ingest-jobs.ts",
+    "jobs:watch": "tsx scripts/watch-jobs.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

@@ -19,6 +19,7 @@ import { CompanyDrawer } from "@/components/CompanyDrawer";
 import { ScoutModal } from "@/components/ScoutModal";
 import {
   NCR_CITIES,
+  type LiveJobsResponse,
   type ScoutRunItem,
   type StartupItem,
   type StartupsResponse,
@@ -43,10 +44,42 @@ function formatHost(url: string): string {
   }
 }
 
+function formatSourceLabel(url: string | null): string {
+  if (!url) return "Direct";
+  const host = formatHost(url).toLowerCase();
+  if (host.includes("linkedin")) return "LinkedIn";
+  if (host.includes("devsunite")) return "DevsUnite";
+  if (host.includes("unstop")) return "Unstop";
+  if (host.includes("useastra")) return "Astra";
+  return host;
+}
+
+const JOB_TERM_PRESETS = [
+  { label: "All Roles", q: "", roleType: "" },
+  { label: "Backend Intern", q: "backend intern", roleType: "" },
+  { label: "Software Intern", q: "software intern", roleType: "" },
+  { label: "Frontend / Fullstack", q: "", roleType: "frontend,fullstack" },
+  { label: "AI / ML", q: "", roleType: "ai_ml" },
+  { label: "Fresher", q: "", roleType: "fresher" },
+];
+
 export function ScoutWorkspace() {
+  const [activeView, setActiveView] = useState<"startups" | "jobs">("startups");
   const [data, setData] = useState<StartupsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Live Jobs state
+  const [jobsData, setJobsData] = useState<LiveJobsResponse | null>(null);
+  const [jobsLoading, setJobsLoading] = useState(false);
+  const [jobsError, setJobsError] = useState<string | null>(null);
+  const [jobQuery, setJobQuery] = useState("");
+  const [debouncedJobQuery, setDebouncedJobQuery] = useState("");
+  const [jobRoleType, setJobRoleType] = useState("");
+  const [jobSource, setJobSource] = useState("");
+  const [jobsSyncing, setJobsSyncing] = useState(false);
+  const [jobsSyncNotice, setJobsSyncNotice] = useState<string | null>(null);
+  const [jobsReloadTick, setJobsReloadTick] = useState(0);
 
   // Filters
   const [query, setQuery] = useState("");
@@ -69,6 +102,20 @@ export function ScoutWorkspace() {
     const timer = setTimeout(() => setDebouncedQuery(query), 250);
     return () => clearTimeout(timer);
   }, [query]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedJobQuery(jobQuery), 250);
+    return () => clearTimeout(timer);
+  }, [jobQuery]);
+
+  // Auto-refresh Live Jobs view every 5 minutes
+  useEffect(() => {
+    if (activeView !== "jobs") return;
+    const interval = setInterval(() => {
+      setJobsReloadTick((t) => t + 1);
+    }, 5 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, [activeView]);
 
   const buildQueryString = useCallback(() => {
     const sp = new URLSearchParams();
@@ -94,6 +141,70 @@ export function ScoutWorkspace() {
     setLoading(true);
     setReloadTick((t) => t + 1);
   }, []);
+
+  const fetchLiveJobs = useCallback(() => {
+    setJobsLoading(true);
+    setJobsReloadTick((t) => t + 1);
+  }, []);
+
+  const syncLiveJobsNow = useCallback(async () => {
+    setJobsSyncing(true);
+    setJobsSyncNotice(null);
+    try {
+      const res = await fetch("/api/jobs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          cities: selectedCity ? [selectedCity] : [...NCR_CITIES],
+          query: debouncedJobQuery,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Sync failed");
+      if (json.dispatched) {
+        setJobsSyncNotice("Dispatched GitHub Actions live-jobs pulse. Refresh in ~1 minute.");
+      } else {
+        setJobsSyncNotice(`Synced ${json.upserted ?? 0} companies with active openings.`);
+        setJobsReloadTick((t) => t + 1);
+      }
+    } catch (err) {
+      setJobsError(err instanceof Error ? err.message : "Failed to sync live jobs");
+    } finally {
+      setJobsSyncing(false);
+    }
+  }, [selectedCity, debouncedJobQuery]);
+
+  useEffect(() => {
+    if (activeView !== "jobs") return;
+    let cancelled = false;
+    const sp = new URLSearchParams();
+    if (debouncedJobQuery.trim()) sp.set("q", debouncedJobQuery.trim());
+    if (selectedCity) sp.set("location", selectedCity);
+    if (jobRoleType) sp.set("roleType", jobRoleType);
+    if (jobSource) sp.set("source", jobSource);
+    fetch(`/api/jobs?${sp.toString()}`, { cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return (await res.json()) as LiveJobsResponse;
+      })
+      .then((json) => {
+        if (!cancelled) {
+          setJobsData(json);
+          setJobsError(null);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setJobsError(err instanceof Error ? err.message : "Failed to load jobs");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setJobsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeView, debouncedJobQuery, selectedCity, jobRoleType, jobSource, jobsReloadTick]);
 
   useEffect(() => {
     let cancelled = false;
@@ -176,11 +287,38 @@ export function ScoutWorkspace() {
             <div className="mt-1.5 space-y-0.5">
               <button
                 type="button"
-                onClick={() => setScoutModalOpen(false)}
-                className="flex w-full items-center gap-2.5 rounded-md bg-slate-800 px-2.5 py-2 font-medium text-white"
+                onClick={() => {
+                  setActiveView("startups");
+                  setScoutModalOpen(false);
+                }}
+                className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 font-medium transition ${
+                  activeView === "startups"
+                    ? "bg-slate-800 text-white"
+                    : "text-slate-300 hover:bg-slate-800/70 hover:text-white"
+                }`}
               >
-                <Building2 className="h-4 w-4 text-blue-400" />
+                <Building2 className={`h-4 w-4 ${activeView === "startups" ? "text-blue-400" : "text-slate-400"}`} />
                 Startup Search
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveView("jobs");
+                  setScoutModalOpen(false);
+                }}
+                className={`flex w-full items-center justify-between rounded-md px-2.5 py-2 font-medium transition ${
+                  activeView === "jobs"
+                    ? "bg-slate-800 text-white"
+                    : "text-slate-300 hover:bg-slate-800/70 hover:text-white"
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Briefcase className={`h-4 w-4 ${activeView === "jobs" ? "text-emerald-400" : "text-slate-400"}`} />
+                  Live Jobs
+                </span>
+                <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                  LIVE
+                </span>
               </button>
               <button
                 type="button"
@@ -252,37 +390,159 @@ export function ScoutWorkspace() {
         <header className="border-b border-slate-200 bg-white px-5 py-3.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
+              <div className="flex items-center rounded-md border border-slate-200 bg-slate-100 p-0.5 md:hidden">
+                <button
+                  type="button"
+                  onClick={() => setActiveView("startups")}
+                  className={`rounded px-2.5 py-1 text-xs font-medium ${
+                    activeView === "startups" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-600"
+                  }`}
+                >
+                  Startups
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveView("jobs")}
+                  className={`rounded px-2.5 py-1 text-xs font-medium ${
+                    activeView === "jobs" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-600"
+                  }`}
+                >
+                  Live Jobs
+                </button>
+              </div>
               <h1 className="text-base font-semibold text-slate-900">
-                Startups
+                {activeView === "jobs" ? "Live NCR Tech Jobs & Internships" : "Startups"}
               </h1>
               <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
-                {data ? `${data.total} results` : "Loading..."}
+                {activeView === "jobs"
+                  ? jobsData
+                    ? `${jobsData.total} live openings`
+                    : "Loading..."
+                  : data
+                    ? `${data.total} results`
+                    : "Loading..."}
               </span>
             </div>
 
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={fetchStartups}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
-                />
-                Refresh
-              </button>
-              <button
-                type="button"
-                onClick={() => setScoutModalOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-blue-700"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                Run Research
-              </button>
+              {activeView === "jobs" ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={fetchLiveJobs}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${jobsLoading ? "animate-spin" : ""}`} />
+                    Refresh
+                  </button>
+                  <button
+                    type="button"
+                    onClick={syncLiveJobsNow}
+                    disabled={jobsSyncing}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-60"
+                  >
+                    <Sparkles className={`h-3.5 w-3.5 ${jobsSyncing ? "animate-spin" : ""}`} />
+                    {jobsSyncing ? "Syncing..." : "Sync LinkedIn & Job Boards"}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={fetchStartups}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+                    />
+                    Refresh
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScoutModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-blue-700"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Run Research
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
-          {/* Search & Filter Controls */}
+          {activeView === "jobs" ? (
+            <div className="mt-3 space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative min-w-[240px] flex-1">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={jobQuery}
+                    onChange={(e) => setJobQuery(e.target.value)}
+                    placeholder="Filter live jobs by term (e.g. backend intern, software intern, node, ai)..."
+                    className="w-full rounded-md border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <select
+                  value={selectedCity}
+                  onChange={(e) => setSelectedCity(e.target.value)}
+                  aria-label="Filter jobs by NCR city"
+                  className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-blue-500 focus:outline-none"
+                >
+                  <option value="">All NCR Cities</option>
+                  {NCR_CITIES.map((city) => (
+                    <option key={city} value={city}>
+                      {city}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={jobSource}
+                  onChange={(e) => setJobSource(e.target.value)}
+                  aria-label="Filter jobs by source"
+                  className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-blue-500 focus:outline-none"
+                >
+                  <option value="">All Job Sources</option>
+                  <option value="linkedin">LinkedIn</option>
+                  <option value="devsunite">DevsUnite</option>
+                  <option value="unstop">Unstop</option>
+                  <option value="astra">Astra</option>
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {JOB_TERM_PRESETS.map((preset) => {
+                    const active = jobQuery === preset.q && jobRoleType === preset.roleType;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => {
+                          setJobQuery(preset.q);
+                          setJobRoleType(preset.roleType);
+                        }}
+                        className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                          active
+                            ? "border-blue-600 bg-blue-50 text-blue-700"
+                            : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {jobsData?.lastJobRun?.finishedAt && (
+                  <span className="text-[11px] text-slate-500">
+                    Last job sync: {formatShortDate(jobsData.lastJobRun.finishedAt)}
+                  </span>
+                )}
+              </div>
+            </div>
+          ) : (
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <div className="relative min-w-[240px] flex-1">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -385,10 +645,111 @@ export function ScoutWorkspace() {
               </button>
             )}
           </div>
+          )}
         </header>
 
         {/* Results Table Container */}
         <div className="flex-1 overflow-auto p-4">
+          {activeView === "jobs" ? (
+            <>
+              {jobsSyncNotice && (
+                <div className="mb-3 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs text-emerald-800">
+                  {jobsSyncNotice}
+                </div>
+              )}
+              {jobsError && (
+                <div className="mb-3 rounded-md border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700">
+                  Failed to load jobs: {jobsError}
+                </div>
+              )}
+              <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-2xs">
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left text-[13px]">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        <th className="px-4 py-2.5">Role Title</th>
+                        <th className="px-3 py-2.5">Company</th>
+                        <th className="px-3 py-2.5">Location</th>
+                        <th className="px-3 py-2.5">Category</th>
+                        <th className="px-3 py-2.5">Source</th>
+                        <th className="px-3 py-2.5">Posted</th>
+                        <th className="px-3 py-2.5 text-right">Apply</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {jobsLoading && !jobsData ? (
+                        <tr>
+                          <td colSpan={7} className="px-4 py-12 text-center text-xs text-slate-500">
+                            <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin text-emerald-600" />
+                            Loading live Delhi NCR job listings...
+                          </td>
+                        </tr>
+                      ) : (jobsData?.jobs.length ?? 0) === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="px-6 py-14 text-center text-xs text-slate-500">
+                            No live job listings match these filters. Click &quot;Sync LinkedIn &amp; Job Boards&quot; to pull fresh NCR openings.
+                          </td>
+                        </tr>
+                      ) : (
+                        (jobsData?.jobs ?? []).map((job) => {
+                          const applyUrl = job.url || job.sourceUrl;
+                          const srcLabel = formatSourceLabel(job.url || job.sourceUrl);
+                          return (
+                            <tr key={job.id} className="transition hover:bg-emerald-50/30">
+                              <td className="max-w-[320px] px-4 py-2.5 align-top">
+                                <a
+                                  href={applyUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="font-semibold text-slate-900 hover:text-blue-600 hover:underline"
+                                >
+                                  {job.title}
+                                </a>
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2.5 align-top">
+                                <div className="font-medium text-slate-800">{job.startup.name}</div>
+                                {job.startup.industry && (
+                                  <div className="text-[11px] text-slate-400">{job.startup.industry}</div>
+                                )}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2.5 align-top">
+                                <span className="inline-flex items-center rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+                                  {job.location || job.startup.location}
+                                </span>
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2.5 align-top">
+                                <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800">
+                                  {job.roleType}
+                                </span>
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2.5 align-top text-xs text-slate-600">
+                                {srcLabel}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2.5 align-top text-xs text-slate-500">
+                                {formatShortDate(job.postedDate || job.discoveredAt)}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2.5 text-right align-top">
+                                <a
+                                  href={applyUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 rounded bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100"
+                                >
+                                  View
+                                  <ExternalLink className="h-3 w-3" />
+                                </a>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
           {error && (
             <div className="mb-3 rounded-md border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700">
               Failed to load startups: {error}
@@ -603,6 +964,8 @@ export function ScoutWorkspace() {
               </table>
             </div>
           </div>
+            </>
+          )}
         </div>
       </main>
 
