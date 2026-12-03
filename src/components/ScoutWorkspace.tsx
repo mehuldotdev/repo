@@ -54,7 +54,7 @@ export function ScoutWorkspace() {
   const [selectedCity, setSelectedCity] = useState<string>("");
   const [selectedIndustry, setSelectedIndustry] = useState<string>("");
   const [selectedStage, setSelectedStage] = useState<string>("");
-  const [dateFrom, setDateFrom] = useState<string>("");
+  const [dateFrom, setDateFrom] = useState<string>("2026-06-01");
   const [dateTo, setDateTo] = useState<string>("");
   const [hiringFilter, setHiringFilter] = useState<string>("all");
 

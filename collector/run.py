@@ -20,8 +20,10 @@ from sources import (
     DEFAULT_HEADERS,
     BrowserHelper,
     collect_google_news_rss,
+    collect_indianstartupnews,
     collect_publication_feeds,
     collect_startup_india,
+    collect_startuptalky,
     collect_vc_portfolios,
 )
 from sources_directories import (
@@ -30,8 +32,10 @@ from sources_directories import (
     collect_delhi_tech_map_vercel,
     collect_devsunite,
     collect_fundingwatcher,
+    collect_growthlist,
     collect_indian_startup_map,
     collect_mantis,
+    collect_useastra,
     collect_yc_directory,
     probe_restricted_sources,
 )
@@ -51,7 +55,27 @@ ALL_SOURCES = [
     "vc_portfolios",
     "startup_india",
     "devsunite",
+    "indianstartupnews",
+    "startuptalky",
+    "growthlist",
+    "useastra",
+    "economictimes",
+    "livemint",
 ]
+
+
+def _matches_since_date(rec: StartupRecord, since_date: str) -> bool:
+    if not since_date:
+        return True
+    funding_dates = [
+        d for d in ([rec.fundingDate] + [ev.announcedAt for ev in rec.fundingEvents]) if d
+    ]
+    if funding_dates:
+        return max(funding_dates) >= since_date
+    job_dates = [j.postedDate for j in rec.openings if j.postedDate]
+    if job_dates:
+        return max(job_dates) >= since_date
+    return False
 
 
 def merge_records(records: List[StartupRecord]) -> Tuple[List[StartupRecord], int]:
@@ -147,6 +171,7 @@ def main() -> None:
     parser.add_argument("--cities", default=",".join(NCR_CITIES))
     parser.add_argument("--sources", default=",".join(ALL_SOURCES))
     parser.add_argument("--query", default="")
+    parser.add_argument("--since-date", default="", help="Keep only tech startups active/funded on or after YYYY-MM-DD")
     parser.add_argument("--max-total", type=int, default=0, help="0 = no arbitrary total limit")
     parser.add_argument("--batch-size", type=int, default=60, help="Enrichment batch size (up to 80)")
     parser.add_argument("--ism-detail-limit", type=int, default=200, help="Detail pages to fetch from indianstartupmap.com")
@@ -238,7 +263,7 @@ def main() -> None:
                     )
                 )
 
-            pub_sources = [s for s in sources if s in ("entrackr", "inc42", "yourstory")]
+            pub_sources = [s for s in sources if s in ("entrackr", "inc42", "yourstory", "economictimes", "livemint")]
             if pub_sources:
                 raw_records.extend(
                     collect_publication_feeds(
@@ -273,10 +298,49 @@ def main() -> None:
                     )
                 )
 
+            since_date = args.since_date.strip()
+            if "indianstartupnews" in sources:
+                raw_records.extend(
+                    collect_indianstartupnews(
+                        client,
+                        cities,
+                        args.query,
+                        logs=logs,
+                        metrics=source_metrics,
+                        since_date=since_date or None,
+                    )
+                )
+
+            if "startuptalky" in sources:
+                raw_records.extend(
+                    collect_startuptalky(
+                        client,
+                        cities,
+                        args.query,
+                        logs=logs,
+                        metrics=source_metrics,
+                        since_date=since_date or None,
+                    )
+                )
+
+            if "growthlist" in sources:
+                raw_records.extend(
+                    collect_growthlist(client, cities, args.query, logs, source_metrics)
+                )
+
+            if "useastra" in sources:
+                raw_records.extend(
+                    collect_useastra(client, cities, args.query, logs, source_metrics)
+                )
+
             probe_restricted_sources(client, logs, source_metrics)
 
         deduped, dups_merged = merge_records(raw_records)
         deduped = [r for r in deduped if is_core_tech_industry(r.industry)]
+        if args.since_date.strip():
+            before_date = len(deduped)
+            deduped = [r for r in deduped if _matches_since_date(r, args.since_date.strip())]
+            logs.append(f"[filter] since {args.since_date.strip()}: {before_date} -> {len(deduped)} tech startups")
         if args.max_total > 0:
             deduped = deduped[: args.max_total]
 

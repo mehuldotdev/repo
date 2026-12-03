@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import csv
+from datetime import datetime, timezone
 import io
 import json
 import re
@@ -1164,6 +1165,11 @@ def collect_devsunite(
                 records_by_norm[norm] = StartupRecord(
                     name=company,
                     location=city,
+                    industry=(
+                        "AI & SaaS"
+                        if _infer_devsunite_role_type(title, meta) == "ai_ml"
+                        else (detect_industry(title) or "Software & Tech")
+                    ),
                     careersUrl="https://devsunite.com/jobs-in-delhi-ncr",
                     operatingStatus="verified_active",
                     openings=[job],
@@ -1181,4 +1187,215 @@ def collect_devsunite(
         logs.append(f"[devsunite] error: {exc}")
 
     metrics["devsunite"] = stat
+    return list(records_by_norm.values())
+
+
+def collect_growthlist(
+    client: httpx.Client,
+    cities: List[str],
+    query: str,
+    logs: List[str],
+    metrics: Dict[str, Any],
+) -> List[StartupRecord]:
+    """Collect Delhi NCR recently funded startups from Growth List public table."""
+    url = "https://growthlist.co/delhi-ncr-startups/"
+    stat: Dict[str, Any] = {
+        "source": "growthlist",
+        "url": url,
+        "status": "partial",
+        "limitation": "Full CSV downloads on Growth List require a paid plan; extracted free public 100-row Delhi NCR table.",
+        "discovered": 0,
+        "extracted": 0,
+        "failed": 0,
+    }
+    records: List[StartupRecord] = []
+    q_lower = query.strip().lower()
+    default_city = "Delhi" if (not cities or "Delhi" in cities) else cities[0]
+
+    try:
+        resp = client.get(url, follow_redirects=True, timeout=15.0)
+        if resp.status_code != 200:
+            stat["status"] = "failed"
+            stat["failed"] = 1
+            stat["limitation"] = f"HTTP {resp.status_code}"
+            metrics["growthlist"] = stat
+            return records
+
+        soup = BeautifulSoup(resp.text, "lxml")
+        table = soup.find("table")
+        rows = table.find_all("tr") if table else []
+        stat["discovered"] = max(0, len(rows) - 1)
+
+        for tr in rows[1:]:
+            cells = [clean_text(td.get_text(" ", strip=True)) for td in tr.find_all("td")]
+            if len(cells) < 7:
+                continue
+            # ['Name', 'URL', 'Industry', 'Country', 'Funding Date', 'Funding Amount (in USD)', 'Funding Type']
+            name, raw_url, raw_industry, _country, date_str, amount_str, stage = cells[:7]
+            if not name:
+                continue
+            if q_lower and q_lower not in f"{name} {raw_industry} {stage}".lower():
+                continue
+
+            city = detect_ncr_city(f"{name} {raw_industry}") or default_city
+            if cities and city not in cities:
+                continue
+
+            website = normalize_website_url(raw_url)
+            industry = _map_industry(raw_industry)
+            parsed_date = parse_date_to_iso(date_str)
+            amount = f"${amount_str}" if amount_str and not amount_str.startswith("$") else (amount_str or None)
+
+            rec = StartupRecord(
+                name=name,
+                location=city,
+                website=website,
+                industry=industry,
+                description=raw_industry or None,
+                fundingStage=stage or None,
+                fundingAmount=amount,
+                fundingDate=parsed_date,
+                operatingStatus="unknown",
+                fundingEvents=[
+                    FundingEventRecord(
+                        stage=stage or None,
+                        amount=amount,
+                        announcedAt=parsed_date,
+                        investors=[],
+                        sourceUrl=url,
+                        sourceName="growthlist.co",
+                    )
+                ],
+                sourceUrls=[url],
+            )
+            rec.set_field_source("location", url, "third_party")
+            if website:
+                rec.set_field_source("website", url, "third_party")
+            if stage or amount or parsed_date:
+                rec.set_field_source("funding", url, "third_party")
+            records.append(rec)
+
+        stat["extracted"] = len(records)
+        logs.append(f"[growthlist] scanned {stat['discovered']} Delhi NCR rows -> {len(records)} startups")
+    except Exception as exc:
+        stat["status"] = "failed"
+        stat["failed"] = 1
+        stat["limitation"] = str(exc)
+        logs.append(f"[growthlist] error: {exc}")
+
+    metrics["growthlist"] = stat
+    return records
+
+
+def collect_useastra(
+    client: httpx.Client,
+    cities: List[str],
+    query: str,
+    logs: List[str],
+    metrics: Dict[str, Any],
+) -> List[StartupRecord]:
+    """Collect live Delhi NCR hiring tech companies from useastra.in."""
+    city_slugs = {
+        "Delhi": "delhi",
+        "Gurugram": "gurugram",
+        "Noida": "noida",
+    }
+    target_cities = [c for c in cities if c in city_slugs] if cities else ["Delhi", "Gurugram", "Noida"]
+    stat: Dict[str, Any] = {
+        "source": "useastra",
+        "url": "https://useastra.in/jobs/companies/gurugram",
+        "status": "ok",
+        "discovered": 0,
+        "extracted": 0,
+        "failed": 0,
+    }
+    records_by_norm: Dict[str, StartupRecord] = {}
+    q_lower = query.strip().lower()
+    today_iso = datetime.now(timezone.utc).date().isoformat()
+    tech_tag_re = re.compile(
+        r"\b(engineering|ai/ml|ai|ml|data|database|software|tech|it|cloud|devops|cyber|product|qa|mobile|web)\b",
+        re.IGNORECASE,
+    )
+
+    for city in target_cities:
+        slug = city_slugs[city]
+        page_url = f"https://useastra.in/jobs/companies/{slug}"
+        try:
+            resp = client.get(page_url, follow_redirects=True, timeout=12.0)
+            if resp.status_code != 200:
+                stat["failed"] += 1
+                continue
+            soup = BeautifulSoup(resp.text, "lxml")
+            cards = soup.select("a[href*='/jobs/company/']")
+            stat["discovered"] += len(cards)
+
+            for a in cards:
+                href = (a.get("href") or "").strip()
+                job_page_url = urljoin("https://useastra.in", href)
+                parts = [
+                    clean_text(el.get_text(" ", strip=True))
+                    for el in a.find_all(["div", "span", "p", "h2", "h3"])
+                    if clean_text(el.get_text(" ", strip=True))
+                ]
+                # Last 3 leaf parts on card: [companyName, categories, counts]
+                if len(parts) < 3 or "job" not in parts[-1].lower():
+                    continue
+                counts_text = parts[-1]
+                categories_text = parts[-2]
+                company_name = parts[-3]
+                if not company_name or len(company_name) > 80:
+                    continue
+                if not tech_tag_re.search(categories_text):
+                    continue
+                if q_lower and q_lower not in f"{company_name} {categories_text} {counts_text}".lower():
+                    continue
+
+                norm = normalize_company_name(company_name)
+                if not norm:
+                    continue
+
+                role_type = (
+                    "fresher"
+                    if "fresher" in counts_text.lower()
+                    else ("internship" if "internship" in counts_text.lower() else "swe")
+                )
+                industry = (
+                    "AI & SaaS"
+                    if any(k in categories_text.lower() for k in ("ai", "ml", "data", "database"))
+                    else "Software & Tech"
+                )
+                job = JobRecord(
+                    title=f"Hiring ({counts_text}) — {categories_text}",
+                    roleType=role_type,
+                    sourceUrl=page_url,
+                    classification="verified_active",
+                    location=city,
+                    url=job_page_url,
+                    postedDate=today_iso,
+                )
+
+                if norm in records_by_norm:
+                    rec = records_by_norm[norm]
+                    if not any(j.url == job.url for j in rec.openings):
+                        rec.openings.append(job)
+                else:
+                    rec = StartupRecord(
+                        name=company_name,
+                        location=city,
+                        industry=industry,
+                        description=f"Active NCR tech hiring on Astra: {categories_text} ({counts_text})",
+                        careersUrl=job_page_url,
+                        operatingStatus="verified_active",
+                        openings=[job],
+                        sourceUrls=[page_url, job_page_url],
+                    )
+                    rec.set_field_source("location", page_url, "third_party")
+                    records_by_norm[norm] = rec
+        except Exception as exc:
+            stat["failed"] += 1
+            logs.append(f"[useastra:{city}] error: {exc}")
+
+    stat["extracted"] = len(records_by_norm)
+    logs.append(f"[useastra] scanned {stat['discovered']} NCR company cards -> {len(records_by_norm)} tech companies")
+    metrics["useastra"] = stat
     return list(records_by_norm.values())

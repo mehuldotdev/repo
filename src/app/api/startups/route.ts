@@ -35,10 +35,24 @@ export async function GET(request: NextRequest) {
     where.fundingStage = { in: stages };
   }
   if (dateFrom || dateTo) {
-    where.fundingDate = {
+    const dateBounds = {
       ...(dateFrom ? { gte: new Date(dateFrom) } : {}),
       ...(dateTo ? { lte: new Date(`${dateTo}T23:59:59.999Z`) } : {}),
     };
+    where.AND = [
+      ...(Array.isArray(where.AND) ? where.AND : []),
+      {
+        OR: [
+          { fundingDate: dateBounds },
+          {
+            AND: [
+              { fundingDate: null },
+              { openings: { some: { postedDate: dateBounds } } },
+            ],
+          },
+        ],
+      },
+    ];
   }
 
   if (hiring === "openings") {

@@ -68,6 +68,7 @@ export interface ScoutParams {
   cities: string[];
   sources: string[];
   query: string;
+  sinceDate?: string;
   maxTotal: number;
   batchSize: number;
   enrich: boolean;
@@ -112,6 +113,9 @@ function runCollectorProcess(
       "--output-file",
       outputFile,
     ];
+    if (params.sinceDate) {
+      args.push("--since-date", params.sinceDate);
+    }
     if (!params.enrich) {
       args.push("--no-enrich");
     }
@@ -239,6 +243,7 @@ export async function executeScoutRun(rawParams: Partial<ScoutParams>) {
   const sources =
     rawParams.sources && rawParams.sources.length > 0 ? rawParams.sources : defaultSources;
   const query = (rawParams.query ?? "").trim();
+  const sinceDate = (rawParams.sinceDate ?? "2026-06-01").trim();
   const maxTotal = Math.max(rawParams.maxTotal ?? 0, 0); // 0 = no arbitrary total limit
   const batchSize = Math.min(Math.max(rawParams.batchSize ?? 60, 1), 80);
   const enrich = rawParams.enrich ?? true;
@@ -276,6 +281,7 @@ export async function executeScoutRun(rawParams: Partial<ScoutParams>) {
         cities: effectiveCities,
         sources,
         query,
+        sinceDate,
         maxTotal,
         batchSize,
         enrich,

@@ -18,6 +18,10 @@ on:
         description: "Optional topic/sector/company keyword"
         required: false
         default: ""
+      since_date:
+        description: "Only keep tech startups active/funded on or after YYYY-MM-DD"
+        required: false
+        default: "2026-06-01"
       max_total:
         description: "0 for all available"
         required: false
@@ -73,6 +77,7 @@ jobs:
           SCOUT_CITIES: ${{ inputs.cities }}
           SCOUT_SOURCES: ${{ inputs.sources }}
           SCOUT_QUERY: ${{ inputs.query }}
+          SCOUT_SINCE_DATE: ${{ inputs.since_date }}
           SCOUT_MAX_TOTAL: ${{ inputs.max_total }}
           SCOUT_BATCH_SIZE: ${{ inputs.batch_size }}
           SCOUT_ENRICH: ${{ inputs.enrich }}

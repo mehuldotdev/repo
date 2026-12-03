@@ -16,6 +16,7 @@ export async function POST(request: NextRequest) {
       cities?: string[];
       sources?: string[];
       query?: string;
+      sinceDate?: string;
       maxTotal?: number;
       batchSize?: number;
       limit?: number;
@@ -53,6 +54,7 @@ export async function POST(request: NextRequest) {
               cities: (body.cities ?? []).join(","),
               sources: (body.sources ?? []).join(","),
               query: body.query ?? "",
+              since_date: body.sinceDate ?? "2026-06-01",
               max_total: String(body.maxTotal ?? body.limit ?? 0),
               batch_size: String(body.batchSize ?? 60),
               enrich: String(body.enrich ?? true),
@@ -85,6 +87,7 @@ export async function POST(request: NextRequest) {
       cities: body.cities,
       sources: body.sources,
       query: body.query,
+      sinceDate: body.sinceDate,
       maxTotal: body.maxTotal ?? body.limit ?? 0,
       batchSize: body.batchSize ?? 60,
       enrich: body.enrich,

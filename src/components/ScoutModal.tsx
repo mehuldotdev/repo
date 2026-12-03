@@ -29,8 +29,15 @@ export function ScoutModal({
     "inc42",
     "yourstory",
     "devsunite",
+    "indianstartupnews",
+    "startuptalky",
+    "growthlist",
+    "useastra",
+    "economictimes",
+    "livemint",
   ]);
   const [query, setQuery] = useState("");
+  const [sinceDate, setSinceDate] = useState("2026-06-01");
   const [maxTotal, setMaxTotal] = useState(0); // 0 = all available
   const [batchSize, setBatchSize] = useState(60);
   const [enrich, setEnrich] = useState(true);
@@ -72,6 +79,7 @@ export function ScoutModal({
           cities,
           sources,
           query,
+          sinceDate,
           maxTotal,
           batchSize,
           enrich,
@@ -176,7 +184,7 @@ export function ScoutModal({
           </div>
 
           {/* Query & Options */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-5">
             <div className="sm:col-span-2">
               <label className="block text-xs font-medium text-slate-600">
                 Optional Topic / Sector / Company Keyword
@@ -187,6 +195,18 @@ export function ScoutModal({
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="e.g. AI, fintech, EV, SaaS (leave empty for all)"
                 className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600">
+                Since Date
+              </label>
+              <input
+                type="date"
+                value={sinceDate}
+                onChange={(e) => setSinceDate(e.target.value)}
+                className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
               />
             </div>
 

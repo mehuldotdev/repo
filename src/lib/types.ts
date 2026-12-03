@@ -23,6 +23,12 @@ export const SOURCES_CATALOG = [
   { id: "vc_portfolios", label: "VC Portfolios" },
   { id: "startup_india", label: "Startup India" },
   { id: "devsunite", label: "DevsUnite (Delhi NCR Jobs)" },
+  { id: "indianstartupnews", label: "Indian Startup News (Funding)" },
+  { id: "startuptalky", label: "StartupTalky (Funding & Roundups)" },
+  { id: "growthlist", label: "Growth List (Delhi NCR)" },
+  { id: "useastra", label: "Astra (NCR Hiring)" },
+  { id: "economictimes", label: "Economic Times Startups" },
+  { id: "livemint", label: "LiveMint Tech & Companies" },
 ] as const;
 
 export interface FundingEventItem {

@@ -1,10 +1,22 @@
 import { executeScoutRun } from "../src/lib/scout-runner";
-import { NCR_CITIES, SOURCES_CATALOG } from "../src/lib/types";
+import { NCR_CITIES } from "../src/lib/types";
 
 async function main() {
-  const defaultSources = SOURCES_CATALOG.map((s) => s.id).filter(
-    (id) => id !== "startup_india" && id !== "vc_portfolios"
-  );
+  const defaultSources = [
+    "indianstartupnews",
+    "startuptalky",
+    "growthlist",
+    "useastra",
+    "devsunite",
+    "fundingwatcher",
+    "mantis",
+    "entrackr",
+    "inc42",
+    "yourstory",
+    "economictimes",
+    "livemint",
+    "google_news",
+  ];
 
   const cities = process.env.SCOUT_CITIES
     ? process.env.SCOUT_CITIES.split(",").map((s) => s.trim()).filter(Boolean)
@@ -13,6 +25,7 @@ async function main() {
     ? process.env.SCOUT_SOURCES.split(",").map((s) => s.trim()).filter(Boolean)
     : defaultSources;
   const query = process.env.SCOUT_QUERY ?? "";
+  const sinceDate = process.env.SCOUT_SINCE_DATE ?? "2026-06-01";
   const maxTotal = Number(process.env.SCOUT_MAX_TOTAL ?? "0") || 0;
   const batchSize = Number(process.env.SCOUT_BATCH_SIZE ?? "80") || 80;
   const enrich = process.env.SCOUT_ENRICH !== "false";
@@ -22,6 +35,7 @@ async function main() {
     cities,
     sources,
     query,
+    sinceDate,
     maxTotal,
     batchSize,
     enrich,
@@ -32,6 +46,7 @@ async function main() {
     cities,
     sources,
     query,
+    sinceDate,
     maxTotal,
     batchSize,
     enrich,
