@@ -1639,3 +1639,155 @@ def collect_unstop_jobs(
     logs.append(f"[unstop_jobs] scanned {stat['discovered']} Unstop listings -> {len(records_by_norm)} NCR tech companies")
     metrics["unstop_jobs"] = stat
     return list(records_by_norm.values())
+
+
+def collect_gullyhire(
+    client: httpx.Client,
+    cities: List[str],
+    query: str,
+    logs: List[str],
+    metrics: Dict[str, Any],
+) -> List[StartupRecord]:
+    """Collect Delhi NCR tech internships & 0-1y fresher roles from gullyhire.in."""
+    pages = [
+        ("https://gullyhire.in/internships/delhi-ncr", False),
+        ("https://gullyhire.in/software-engineer-jobs/delhi-ncr", True),
+    ]
+    stat: Dict[str, Any] = {
+        "source": "gullyhire",
+        "url": "https://gullyhire.in/internships/delhi-ncr",
+        "status": "ok",
+        "discovered": 0,
+        "extracted": 0,
+        "failed": 0,
+    }
+    tech_include_re = re.compile(
+        r"\b(software|backend|back-end|frontend|front-end|full\s*stack|fullstack|sde|developer|engineer|engineering|ai|ml|machine\s*learning|data\s*science|data\s*analyst|data\s*engineer|analytics|devops|cloud|cyber|react|node|python|java|ios|android|flutter|qa|automation|web\s*dev|tech)\b",
+        re.IGNORECASE,
+    )
+    non_software_re = re.compile(
+        r"\b(civil|mechanical|electrical|chemical|video\s*edit\w*|content\s*creat\w*|content\s*writ\w*|customer\s*success|sales|marketing|hr|human\s*resources|legal|icsi|accounting|fashion|interior|graphic\s*design)\b",
+        re.IGNORECASE,
+    )
+    posted_re = re.compile(r"(?:posted|first seen)\s+(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})", re.IGNORECASE)
+
+    q_phrases = [clean_text(p).lower() for p in query.split(",") if clean_text(p)] if query.strip() else []
+    records_by_norm: Dict[str, StartupRecord] = {}
+    seen_urls: set[str] = set()
+    today_iso = datetime.now(timezone.utc).date().isoformat()
+    default_city = "Delhi" if (not cities or "Delhi" in cities) else cities[0]
+
+    for page_url, require_early_career in pages:
+        try:
+            resp = client.get(page_url, timeout=15.0, follow_redirects=True)
+            if resp.status_code != 200:
+                stat["failed"] += 1
+                continue
+            soup = BeautifulSoup(resp.text, "lxml")
+            seen_cards: set[str] = set()
+
+            for el in soup.find_all(["div", "li", "article"]):
+                txt = clean_text(el.get_text(" | ", strip=True))
+                if not txt or len(txt) > 240:
+                    continue
+                if "· Intern ·" not in txt and "· Fresher" not in txt:
+                    continue
+                if txt in seen_cards:
+                    continue
+                seen_cards.add(txt)
+
+                if require_early_career and "· Intern ·" not in txt and "· Fresher" not in txt:
+                    continue
+
+                a = el.find("a", href=True)
+                if not a:
+                    continue
+                raw_href = (a["href"] or "").strip()
+                job_url = urljoin("https://gullyhire.in", raw_href)
+                if not job_url or job_url in seen_urls:
+                    continue
+
+                parts = [clean_text(p) for p in txt.split("|") if clean_text(p)]
+                if len(parts) < 2:
+                    continue
+                title = clean_text(a.get_text(" ", strip=True)) or parts[0]
+                company = parts[1]
+                if not title or not company or company.startswith("·"):
+                    continue
+
+                if non_software_re.search(title):
+                    continue
+                if not tech_include_re.search(title):
+                    continue
+
+                if q_phrases:
+                    blob = f"{title} {company} {txt}".lower()
+                    if not any(all(tok in blob for tok in ph.split()) for ph in q_phrases):
+                        continue
+
+                city = detect_ncr_city(f"{txt} {job_url}") or default_city
+                if cities and city not in cities:
+                    continue
+
+                seen_urls.add(job_url)
+                stat["discovered"] += 1
+                norm = normalize_company_name(company)
+                if not norm:
+                    continue
+
+                m_date = posted_re.search(txt)
+                posted_date = parse_date_to_iso(m_date.group(1)) if m_date else today_iso
+                posted_date = posted_date or today_iso
+
+                lower_t = title.lower()
+                if any(k in lower_t for k in ("backend", "back-end", "node", "django", "golang", "fastapi")):
+                    role_type = "backend"
+                elif any(k in lower_t for k in ("full stack", "fullstack", "full-stack")):
+                    role_type = "fullstack"
+                elif any(k in lower_t for k in ("frontend", "front-end", "react", "next.js", "flutter", "android", "ios")):
+                    role_type = "frontend"
+                elif any(k in lower_t for k in ("ai", "ml", "machine learning", "data", "analytics")):
+                    role_type = "ai_ml"
+                elif "intern" in lower_t or "· Intern ·" in txt:
+                    role_type = "internship"
+                else:
+                    role_type = "fresher"
+
+                industry = "AI & SaaS" if role_type == "ai_ml" else (detect_industry(title) or "Software & Tech")
+                job = JobRecord(
+                    title=title,
+                    roleType=role_type,
+                    sourceUrl=page_url,
+                    classification="verified_active",
+                    location=city,
+                    url=job_url,
+                    postedDate=posted_date,
+                )
+
+                if norm in records_by_norm:
+                    rec = records_by_norm[norm]
+                    if not any(j.url == job.url for j in rec.openings):
+                        rec.openings.append(job)
+                else:
+                    rec = StartupRecord(
+                        name=company,
+                        location=city,
+                        industry=industry,
+                        description=f"GullyHire NCR listing: {txt[:180]}",
+                        careersUrl=job_url,
+                        operatingStatus="verified_active",
+                        openings=[job],
+                        sourceUrls=[page_url, job_url],
+                    )
+                    rec.set_field_source("location", page_url, "third_party")
+                    records_by_norm[norm] = rec
+        except Exception as exc:
+            stat["failed"] += 1
+            logs.append(f"[gullyhire:{page_url}] error: {exc}")
+
+    stat["extracted"] = len(records_by_norm)
+    logs.append(
+        f"[gullyhire] extracted {len(seen_urls)} NCR tech intern/fresher roles -> {len(records_by_norm)} companies"
+    )
+    metrics["gullyhire"] = stat
+    return list(records_by_norm.values())

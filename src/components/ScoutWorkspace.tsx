@@ -44,9 +44,18 @@ function formatHost(url: string): string {
   }
 }
 
-function formatSourceLabel(url: string | null): string {
-  if (!url) return "Direct";
-  const host = formatHost(url).toLowerCase();
+function formatSourceLabel(url: string | null, sourceUrl?: string | null): string {
+  const target = url || sourceUrl;
+  if (!target) return "Direct";
+  const srcHost = sourceUrl ? formatHost(sourceUrl).toLowerCase() : "";
+  const host = formatHost(target).toLowerCase();
+  if (srcHost.includes("gullyhire") && !host.includes("gullyhire")) {
+    if (host.includes("internshala")) return "GullyHire (Internshala)";
+    if (host.includes("unstop")) return "GullyHire (Unstop)";
+    if (host.includes("ycombinator")) return "GullyHire (YC)";
+    return "GullyHire";
+  }
+  if (host.includes("gullyhire")) return "GullyHire";
   if (host.includes("linkedin")) return "LinkedIn";
   if (host.includes("devsunite")) return "DevsUnite";
   if (host.includes("unstop")) return "Unstop";
@@ -521,6 +530,7 @@ export function ScoutWorkspace() {
                   <option value="devsunite">DevsUnite</option>
                   <option value="unstop">Unstop</option>
                   <option value="astra">Astra</option>
+                  <option value="gullyhire">GullyHire</option>
                 </select>
               </div>
 
@@ -725,7 +735,7 @@ export function ScoutWorkspace() {
                       ) : (
                         (jobsData?.jobs ?? []).map((job) => {
                           const applyUrl = job.url || job.sourceUrl;
-                          const srcLabel = formatSourceLabel(job.url || job.sourceUrl);
+                          const srcLabel = formatSourceLabel(job.url, job.sourceUrl);
                           return (
                             <tr key={job.id} className="transition hover:bg-emerald-50/30">
                               <td className="max-w-[320px] px-4 py-2.5 align-top">

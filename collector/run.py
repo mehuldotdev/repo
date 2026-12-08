@@ -33,6 +33,7 @@ from sources_directories import (
     collect_devsunite,
     collect_fundingwatcher,
     collect_growthlist,
+    collect_gullyhire,
     collect_indian_startup_map,
     collect_linkedin_jobs,
     collect_mantis,
@@ -65,6 +66,7 @@ ALL_SOURCES = [
     "livemint",
     "linkedin_jobs",
     "unstop_jobs",
+    "gullyhire",
 ]
 
 
@@ -345,6 +347,11 @@ def main() -> None:
             if "unstop_jobs" in sources:
                 raw_records.extend(
                     collect_unstop_jobs(client, cities, args.query, logs, source_metrics)
+                )
+
+            if "gullyhire" in sources:
+                raw_records.extend(
+                    collect_gullyhire(client, cities, args.query, logs, source_metrics)
                 )
 
             probe_restricted_sources(client, logs, source_metrics)

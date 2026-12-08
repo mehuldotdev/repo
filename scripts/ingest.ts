@@ -9,6 +9,7 @@ async function main() {
     "useastra",
     "linkedin_jobs",
     "unstop_jobs",
+    "gullyhire",
     "devsunite",
     "fundingwatcher",
     "mantis",

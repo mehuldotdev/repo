@@ -31,6 +31,7 @@ export const SOURCES_CATALOG = [
   { id: "livemint", label: "LiveMint Tech & Companies" },
   { id: "linkedin_jobs", label: "LinkedIn Live Jobs (NCR)" },
   { id: "unstop_jobs", label: "Unstop NCR Internships" },
+  { id: "gullyhire", label: "GullyHire (NCR Internships)" },
 ] as const;
 
 export interface FundingEventItem {
