@@ -333,13 +333,30 @@ export function OutreachPanel({ selectedCity }: { selectedCity: string }) {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Update failed");
-      setNotice(newStatus === "sent" ? "Marked sent & scheduled 4-day follow-up." : "Saved tailored resume & email.");
+      setNotice(newStatus === "sent" ? "Marked sent & scheduled 4-day follow-up." : newStatus === "skipped" ? "Role skipped — will not auto-apply." : "Saved tailored resume & email.");
       setSelected(null);
       await loadQueue();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update");
     } finally {
       setSavingApp(false);
+    }
+  };
+
+  const quickUpdateStatus = async (id: string, status: "skipped" | "queued") => {
+    setError(null);
+    try {
+      const res = await fetch("/api/outreach", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, status }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Status update failed");
+      setNotice(status === "skipped" ? "Skipped role — excluded from auto-apply." : "Restored role to queue.");
+      await loadQueue();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update status");
     }
   };
 
@@ -711,16 +728,44 @@ export function OutreachPanel({ selectedCity }: { selectedCity: string }) {
                       {app.status}
                     </td>
                     <td className="whitespace-nowrap px-3 py-2.5 text-right align-top">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openEditor(app);
-                        }}
-                        className="rounded bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-800"
-                      >
-                        Edit &amp; Apply
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        {app.status === "skipped" ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              quickUpdateStatus(app.id, "queued");
+                            }}
+                            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            Restore
+                          </button>
+                        ) : (
+                          app.status !== "sent" &&
+                          app.status !== "replied" && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                quickUpdateStatus(app.id, "skipped");
+                              }}
+                              className="rounded border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-100"
+                            >
+                              Skip
+                            </button>
+                          )
+                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openEditor(app);
+                          }}
+                          className="rounded bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-800"
+                        >
+                          Edit &amp; Apply
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -861,6 +906,16 @@ export function OutreachPanel({ selectedCity }: { selectedCity: string }) {
               </div>
 
               <div className="flex items-center gap-2">
+                {selected.status !== "skipped" && selected.status !== "sent" && (
+                  <button
+                    type="button"
+                    disabled={savingApp}
+                    onClick={() => saveAppChanges("skipped")}
+                    className="rounded border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100"
+                  >
+                    Skip
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={savingApp}
