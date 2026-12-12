@@ -9,6 +9,7 @@ import {
   ExternalLink,
   Filter,
   Loader2,
+  Mail,
   MapPin,
   RefreshCw,
   Search,
@@ -16,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { CompanyDrawer } from "@/components/CompanyDrawer";
+import { OutreachPanel } from "@/components/OutreachPanel";
 import { ScoutModal } from "@/components/ScoutModal";
 import {
   NCR_CITIES,
@@ -77,7 +79,7 @@ const JOB_TERM_PRESETS = [
 ];
 
 export function ScoutWorkspace() {
-  const [activeView, setActiveView] = useState<"startups" | "jobs">("startups");
+  const [activeView, setActiveView] = useState<"startups" | "jobs" | "outreach">("startups");
   const [data, setData] = useState<StartupsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -343,6 +345,26 @@ export function ScoutWorkspace() {
               </button>
               <button
                 type="button"
+                onClick={() => {
+                  setActiveView("outreach");
+                  setScoutModalOpen(false);
+                }}
+                className={`flex w-full items-center justify-between rounded-md px-2.5 py-2 font-medium transition ${
+                  activeView === "outreach"
+                    ? "bg-slate-800 text-white"
+                    : "text-slate-300 hover:bg-slate-800/70 hover:text-white"
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Mail className={`h-4 w-4 ${activeView === "outreach" ? "text-amber-400" : "text-slate-400"}`} />
+                  Tailor &amp; Apply
+                </span>
+                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                  AI
+                </span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setScoutModalOpen(true)}
                 className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 font-medium text-slate-300 hover:bg-slate-800/70 hover:text-white"
               >
@@ -430,23 +452,38 @@ export function ScoutWorkspace() {
                 >
                   Live Jobs
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveView("outreach")}
+                  className={`rounded px-2.5 py-1 text-xs font-medium ${
+                    activeView === "outreach" ? "bg-white text-slate-900 shadow-2xs" : "text-slate-600"
+                  }`}
+                >
+                  Tailor &amp; Apply
+                </button>
               </div>
               <h1 className="text-base font-semibold text-slate-900">
-                {activeView === "jobs" ? "Live NCR Tech Jobs & Internships" : "Startups"}
+                {activeView === "outreach"
+                  ? "Tailor Resume & Viable Outreach"
+                  : activeView === "jobs"
+                    ? "Live NCR Tech Jobs & Internships"
+                    : "Startups"}
               </h1>
-              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
-                {activeView === "jobs"
-                  ? jobsData
-                    ? `${jobsData.total} live openings`
-                    : "Loading..."
-                  : data
-                    ? `${data.total} results`
-                    : "Loading..."}
-              </span>
+              {activeView !== "outreach" && (
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+                  {activeView === "jobs"
+                    ? jobsData
+                      ? `${jobsData.total} live openings`
+                      : "Loading..."
+                    : data
+                      ? `${data.total} results`
+                      : "Loading..."}
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
-              {activeView === "jobs" ? (
+              {activeView === "outreach" ? null : activeView === "jobs" ? (
                 <>
                   <button
                     type="button"
@@ -491,7 +528,7 @@ export function ScoutWorkspace() {
             </div>
           </div>
 
-          {activeView === "jobs" ? (
+          {activeView === "outreach" ? null : activeView === "jobs" ? (
             <div className="mt-3 space-y-2.5">
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative min-w-[240px] flex-1">
@@ -692,7 +729,9 @@ export function ScoutWorkspace() {
 
         {/* Results Table Container */}
         <div className="flex-1 overflow-auto p-4">
-          {activeView === "jobs" ? (
+          {activeView === "outreach" ? (
+            <OutreachPanel selectedCity={selectedCity} />
+          ) : activeView === "jobs" ? (
             <>
               {jobsSyncNotice && (
                 <div className="mb-3 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs text-emerald-800">

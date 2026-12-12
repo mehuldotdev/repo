@@ -33,6 +33,7 @@ model Startup {
   updatedAt        DateTime       @updatedAt
   openings         JobOpening[]
   fundingEvents    FundingEvent[]
+  outreachApps     OutreachApplication[]
 
   @@index([location])
   @@index([domain])
@@ -90,4 +91,49 @@ model ScoutRun {
   logs            String?
   startedAt       DateTime  @default(now())
   finishedAt      DateTime?
+}
+
+model MasterProfile {
+  id             String   @id @default("default")
+  fullName       String
+  email          String
+  phone          String?
+  location       String   @default("Delhi NCR, India")
+  linkedin       String?
+  github         String?
+  portfolio      String?
+  education      String?
+  summary        String?
+  skills         String[] @default([])
+  projectsJson   Json     @default("[]") // [{ name, tech, bullets: string[], link? }]
+  experienceJson Json     @default("[]") // [{ role, company, duration, bullets: string[] }]
+  rawResumeText  String?
+  updatedAt      DateTime @updatedAt
+}
+
+model OutreachApplication {
+  id                 String    @id @default(cuid())
+  startupId          String
+  startup            Startup   @relation(fields: [startupId], references: [id], onDelete: Cascade)
+  jobOpeningId       String?
+  companyName        String
+  roleTitle          String
+  jobUrl             String?
+  targetEmail        String
+  emailCategory      String    // "hiring_hr" | "founder_named" | "general_startup"
+  emailSourceUrl     String?
+  matchScore         Int       @default(0)
+  matchReasons       String[]  @default([])
+  tailoredResumeJson Json      // { targetTitle, summary, skills, projects, experience }
+  coverSubject       String
+  coverBody          String
+  status             String    @default("queued") // "queued" | "drafted" | "sent" | "replied" | "skipped"
+  followUpAt         DateTime?
+  sentAt             DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@unique([startupId, roleTitle])
+  @@index([status])
+  @@index([sentAt])
 }

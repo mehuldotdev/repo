@@ -1,0 +1,229 @@
+export type ViableEmailCategory =
+  | "hiring_hr"
+  | "founder_named"
+  | "general_startup";
+
+export interface ClassifiedEmail {
+  email: string;
+  category: ViableEmailCategory;
+  priority: number;
+}
+
+const REJECT_DOMAINS = new Set([
+  "example.com",
+  "sentry.io",
+  "wixpress.com",
+  "ycombinator.com",
+  "w3.org",
+  "schema.org",
+  "googletagmanager.com",
+  "cloudflare.com",
+  "domain.com",
+  "email.com",
+  "test.com",
+  "business.com",
+  "company.com",
+  "acme.co",
+  "test957.com",
+  "godaddy.com",
+  "squarespace.com",
+  "work.com",
+]);
+
+const REJECT_LOCAL_PREFIXES = [
+  // Sales / Marketing / BD / PR
+  "sales",
+  "marketing",
+  "mktg",
+  "bd",
+  "press",
+  "media",
+  "pr",
+  "partner",
+  "partnerships",
+  "sponsor",
+  "ads",
+  "advertising",
+  "business",
+  // Support / Customer Care / Billing / Feedback
+  "support",
+  "help",
+  "helpdesk",
+  "customercare",
+  "customer",
+  "care",
+  "cs",
+  "service",
+  "services",
+  "grievance",
+  "feedback",
+  "complaint",
+  "complaints",
+  "billing",
+  "refund",
+  "orders",
+  "usa_orders",
+  "desk",
+  "assist",
+  // Generic / Legal / Admin / No-reply / Placeholders
+  "info",
+  "contact",
+  "contactus",
+  "enquiry",
+  "enquiries",
+  "inquiry",
+  "inquiries",
+  "admin",
+  "webmaster",
+  "postmaster",
+  "legal",
+  "privacy",
+  "dpo",
+  "compliance",
+  "security",
+  "abuse",
+  "noreply",
+  "no-reply",
+  "donotreply",
+  "do-not-reply",
+  "recruitingfraud",
+  "globalwebmaster",
+  "elqadmin",
+  "accessiblecareers",
+];
+
+const REJECT_EXACT_LOCALS = new Set([
+  "john",
+  "john.doe",
+  "jane",
+  "jane.doe",
+  "name",
+  "test",
+  "user",
+  "email",
+  "you",
+  "yourname",
+  "demo",
+  "sample",
+]);
+
+const BAD_EXTS = [
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".svg",
+  ".webp",
+  ".css",
+  ".js",
+  ".woff",
+  ".woff2",
+];
+
+const HIRING_TOKENS = [
+  "career",
+  "careers",
+  "hiring",
+  "jobs",
+  "job",
+  "talent",
+  "recruit",
+  "recruiting",
+  "recruitment",
+  "intern",
+  "internships",
+  "hr",
+  "people",
+  "campus",
+  "placement",
+  "work",
+];
+
+const LEADER_TOKENS = [
+  "founder",
+  "founders",
+  "ceo",
+  "cto",
+  "coo",
+  "engineering",
+  "eng",
+  "tech",
+  "dev",
+];
+
+const GENERAL_STARTUP_LOCALS = new Set([
+  "hello",
+  "hi",
+  "hey",
+  "team",
+  "connect",
+  "office",
+]);
+
+export function cleanRawEmail(raw: string): string | null {
+  const em = raw.trim().toLowerCase().replace(/[.,;:)>]+$/, "");
+  if (!em || !em.includes("@") || em.length > 80) return null;
+  const [local, dom] = em.split("@", 2);
+  if (!local || !dom || !dom.includes(".")) return null;
+  if (BAD_EXTS.some((ext) => em.endsWith(ext))) return null;
+  if (Array.from(REJECT_DOMAINS).some((b) => dom === b || dom.endsWith(`.${b}`))) {
+    return null;
+  }
+  return em;
+}
+
+/**
+ * Strictly classifies whether an email is viable for intern/fresher outreach,
+ * rejecting sales, customer support, generic info/contact, legal, and placeholder emails.
+ */
+export function classifyViableOutreachEmail(raw: string): ClassifiedEmail | null {
+  const em = cleanRawEmail(raw);
+  if (!em) return null;
+  const [local] = em.split("@", 2);
+  const normalizedLocal = local.replace(/[^a-z0-9._-]/g, "");
+
+  if (REJECT_EXACT_LOCALS.has(normalizedLocal)) return null;
+
+  for (const bad of REJECT_LOCAL_PREFIXES) {
+    if (
+      normalizedLocal === bad ||
+      normalizedLocal.startsWith(`${bad}.`) ||
+      normalizedLocal.startsWith(`${bad}_`) ||
+      normalizedLocal.startsWith(`${bad}-`)
+    ) {
+      return null;
+    }
+  }
+
+  if (HIRING_TOKENS.some((tok) => normalizedLocal === tok || normalizedLocal.includes(tok))) {
+    return { email: em, category: "hiring_hr", priority: 1 };
+  }
+
+  if (LEADER_TOKENS.some((tok) => normalizedLocal === tok || normalizedLocal.startsWith(`${tok}.`))) {
+    return { email: em, category: "founder_named", priority: 2 };
+  }
+
+  if (GENERAL_STARTUP_LOCALS.has(normalizedLocal)) {
+    return { email: em, category: "general_startup", priority: 3 };
+  }
+
+  // Personal / named employee or founder work email (e.g. arvind@, akanksha.singh@)
+  if (/^[a-z]{2,20}(?:[._-][a-z]{2,20})?$/.test(normalizedLocal)) {
+    return { email: em, category: "founder_named", priority: 2 };
+  }
+
+  return null;
+}
+
+export function pickBestViableEmails(rawEmails: string[]): ClassifiedEmail[] {
+  const byEmail = new Map<string, ClassifiedEmail>();
+  for (const raw of rawEmails) {
+    const classified = classifyViableOutreachEmail(raw);
+    if (classified && !byEmail.has(classified.email)) {
+      byEmail.set(classified.email, classified);
+    }
+  }
+  return Array.from(byEmail.values()).sort(
+    (a, b) => a.priority - b.priority || a.email.localeCompare(b.email)
+  );
+}
