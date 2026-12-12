@@ -195,7 +195,61 @@ async function main() {
     }
   }
 
-  console.log(`Weekday outreach completed. Sent ${sentCount} applications.`);
+  console.log(`Weekday outreach completed. Sent ${sentCount} new applications.`);
+
+  // 4. Send up to 4 polite 4-day follow-ups within remaining daily quota
+  if (remaining > 0) {
+    const dueFollowUps = await prisma.outreachApplication.findMany({
+      where: {
+        status: "sent",
+        followUpAt: { lte: new Date() },
+      },
+      orderBy: { followUpAt: "asc" },
+      take: Math.min(remaining, 4),
+    });
+
+    let followUpsSent = 0;
+    for (const app of dueFollowUps) {
+      if (!classifyViableOutreachEmail(app.targetEmail)) continue;
+      const followSubject = `Re: ${app.coverSubject}`;
+      const followBody = [
+        `Hi ${app.companyName} team,`,
+        ``,
+        `Following up briefly on my application for ${app.roleTitle} sent a few days ago. I'd love to contribute right away if the role is still open.`,
+        ``,
+        `Best,`,
+        `${profile.fullName}`,
+        profile.phone ? `${profile.email} | ${profile.phone}` : profile.email,
+      ].join("\n");
+
+      if (DRY_RUN) {
+        console.log(`[DRY RUN] Would follow up -> ${app.targetEmail} (${app.companyName})`);
+        continue;
+      }
+
+      try {
+        await sendOutreachEmail({
+          fromName: profile.fullName,
+          to: app.targetEmail,
+          subject: followSubject,
+          text: followBody,
+        });
+        await prisma.outreachApplication.update({
+          where: { id: app.id },
+          data: { followUpAt: null },
+        });
+        followUpsSent += 1;
+        remaining -= 1;
+        console.log(`Follow-up [${followUpsSent}] -> ${app.targetEmail} (${app.companyName})`);
+        if (remaining > 0) {
+          await new Promise((r) => setTimeout(r, 15_000));
+        }
+      } catch (err) {
+        console.error(`Follow-up failed for ${app.targetEmail}:`, err);
+      }
+    }
+    console.log(`Sent ${followUpsSent} follow-ups.`);
+  }
 }
 
 main()

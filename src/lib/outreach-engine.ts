@@ -177,8 +177,8 @@ function deterministicTailor(
       for (const s of matchedSkills) {
         if (pBlob.includes(s.toLowerCase())) hits += 2;
       }
-      if (job.roleType === "backend" && /api|backend|node|python|postgres|redis|go|sql/.test(pBlob)) hits += 2;
-      if (job.roleType === "ai_ml" && /ai|llm|ml|rag|agent|python|vector/.test(pBlob)) hits += 2;
+      if (job.roleType === "backend" && /api|backend|node|python|postgres|redis|go|sql|kafka/.test(pBlob)) hits += 2;
+      if ((job.roleType === "ai_ml" || /\b(ai|ml|data|analytics|llm|genai)\b/i.test(jdBlob)) && /ai|llm|ml|rag|agent|python|vector|gemini|analytics|data|automation/.test(pBlob)) hits += 3;
       if (job.roleType === "fullstack" && /react|next|full|typescript|node|postgres/.test(pBlob)) hits += 2;
       return { proj, hits };
     })
@@ -189,6 +189,9 @@ function deterministicTailor(
 
   let score = 55;
   score += Math.min(matchedSkills.length * 8, 30);
+  if (scoredProjects[0] && scoredProjects[0].hits > 0) {
+    score += 8;
+  }
   if (/intern|fresher|junior|0-1|0-2|entry/i.test(job.roleTitle) || job.roleType === "internship" || job.roleType === "fresher") {
     score += 10;
   }

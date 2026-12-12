@@ -2,12 +2,13 @@ name: NCR Weekday Auto-Apply (Mon-Fri)
 
 on:
   schedule:
-    # Monday to Friday at 05:00 UTC (10:30 AM IST)
+    # Monday to Friday at 10:30 AM IST (05:00 UTC) and 4:30 PM IST (11:00 UTC)
     - cron: "0 5 * * 1-5"
+    - cron: "0 11 * * 1-5"
   workflow_dispatch:
     inputs:
       daily_cap:
-        description: "Max emails to send in this run (1-25)"
+        description: "Max emails to send per day (1-25)"
         required: false
         default: "15"
       dry_run:
@@ -40,13 +41,19 @@ jobs:
           npm ci
           npx prisma generate
 
-      - name: Install Playwright Chromium for 1-page PDF generation
+      - name: Install Python deps & Playwright Chromium
         run: |
           python3 -m venv collector/.venv
-          collector/.venv/bin/pip install playwright
+          collector/.venv/bin/pip install httpx beautifulsoup4 lxml feedparser playwright
           collector/.venv/bin/playwright install chromium
 
-      - name: Run Mon-Fri Tailored Outreach
+      - name: Sync fresh LinkedIn & NCR job postings first
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SCOUT_SINCE_DATE: "2026-06-01"
+        run: npx --yes tsx scripts/ingest-jobs.ts
+
+      - name: Run Mon-Fri Tailored Outreach & Follow-ups
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
