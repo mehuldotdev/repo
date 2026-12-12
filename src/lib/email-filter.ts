@@ -30,42 +30,57 @@ const REJECT_DOMAINS = new Set([
   "work.com",
 ]);
 
-const REJECT_LOCAL_PREFIXES = [
-  // Sales / Marketing / BD / PR
+const REJECT_LOCAL_SUBSTRINGS = [
+  // Support / Care / Helpdesk / Grievance / Accommodations
+  "support",
+  "helpdesk",
+  "zendesk",
+  "customercare",
+  "grievance",
+  "complaint",
+  "accommodation",
+  "billing",
+  "refund",
+  "noreply",
+  "no-reply",
+  "donotreply",
+  "do-not-reply",
+  "recruitingfraud",
+  "webmaster",
+  "unsubscribe",
+  // Sales / Marketing / Services / Orders
   "sales",
   "marketing",
+  "clientservice",
+  "customerservice",
+  "partnership",
+  "sponsor",
+  "advertising",
+  "usa_orders",
+];
+
+const REJECT_LOCAL_PREFIXES = [
+  // Sales / Marketing / BD / PR
   "mktg",
   "bd",
   "press",
   "media",
   "pr",
   "partner",
-  "partnerships",
-  "sponsor",
   "ads",
-  "advertising",
   "business",
-  // Support / Customer Care / Billing / Feedback
-  "support",
+  // Support / Customer Care / Regulatory Officers
   "help",
-  "helpdesk",
-  "customercare",
-  "customer",
   "care",
   "cs",
   "service",
   "services",
-  "grievance",
   "feedback",
-  "complaint",
-  "complaints",
-  "billing",
-  "refund",
   "orders",
-  "usa_orders",
   "desk",
   "assist",
-  // Generic / Legal / Admin / No-reply / Placeholders
+  "gro",
+  // Generic / Legal / Admin
   "info",
   "contact",
   "contactus",
@@ -74,7 +89,6 @@ const REJECT_LOCAL_PREFIXES = [
   "inquiry",
   "inquiries",
   "admin",
-  "webmaster",
   "postmaster",
   "legal",
   "privacy",
@@ -82,11 +96,6 @@ const REJECT_LOCAL_PREFIXES = [
   "compliance",
   "security",
   "abuse",
-  "noreply",
-  "no-reply",
-  "donotreply",
-  "do-not-reply",
-  "recruitingfraud",
   "globalwebmaster",
   "elqadmin",
   "accessiblecareers",
@@ -183,6 +192,10 @@ export function classifyViableOutreachEmail(raw: string): ClassifiedEmail | null
   const normalizedLocal = local.replace(/[^a-z0-9._-]/g, "");
 
   if (REJECT_EXACT_LOCALS.has(normalizedLocal)) return null;
+
+  for (const sub of REJECT_LOCAL_SUBSTRINGS) {
+    if (normalizedLocal.includes(sub)) return null;
+  }
 
   for (const bad of REJECT_LOCAL_PREFIXES) {
     if (

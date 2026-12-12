@@ -342,6 +342,53 @@ export function OutreachPanel({ selectedCity }: { selectedCity: string }) {
     }
   };
 
+  const sendViaGmailNow = async () => {
+    if (!selected) return;
+    setSavingApp(true);
+    setError(null);
+    try {
+      const updatedResume: TailoredResumeData = {
+        targetTitle: editTargetTitle,
+        summary: editSummary,
+        skills: editSkillsText
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+        projects: editProjects,
+        experience: selected.tailoredResumeJson?.experience ?? [],
+      };
+      const patchRes = await fetch("/api/outreach", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: selected.id,
+          targetEmail: editEmail,
+          coverSubject: editSubject,
+          coverBody: editBody,
+          tailoredResumeJson: updatedResume,
+        }),
+      });
+      const patchJson = await patchRes.json();
+      if (!patchRes.ok) throw new Error(patchJson.error || "Validation failed");
+
+      const sendRes = await fetch("/api/outreach/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: selected.id }),
+      });
+      const sendJson = await sendRes.json();
+      if (!sendRes.ok) throw new Error(sendJson.error || "Gmail send failed");
+
+      setNotice(`Sent from Gmail (${editEmail})${sendJson.attachedPdf ? " with tailored PDF attached" : ""} & scheduled 4-day follow-up.`);
+      setSelected(null);
+      await loadQueue();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Send failed");
+    } finally {
+      setSavingApp(false);
+    }
+  };
+
   const buildGmailComposeUrl = () => {
     const params = new URLSearchParams({
       view: "cm",
@@ -814,10 +861,19 @@ export function OutreachPanel({ selectedCity }: { selectedCity: string }) {
                   type="button"
                   disabled={savingApp}
                   onClick={() => saveAppChanges("sent")}
-                  className="inline-flex items-center gap-1 rounded bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                  className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   Mark Sent
+                </button>
+                <button
+                  type="button"
+                  disabled={savingApp}
+                  onClick={sendViaGmailNow}
+                  className="inline-flex items-center gap-1.5 rounded bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  {savingApp ? "Sending..." : "Send via Gmail (PDF)"}
                 </button>
               </div>
             </div>

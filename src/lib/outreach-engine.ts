@@ -77,14 +77,14 @@ export async function discoverViableEmailForWebsite(
     return null;
   }
 
-  const paths = ["/careers", "/jobs", "/contact", "/about", "/team", ""];
+  const paths = ["/careers", "/contact", "/about", ""];
   const rawFound = new Map<string, string>();
 
   for (const path of paths) {
     const url = `${root}${path}`;
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5000);
+      const timer = setTimeout(() => controller.abort(), 3000);
       const res = await fetch(url, {
         signal: controller.signal,
         headers: {

@@ -9,12 +9,15 @@
     "lint": "eslint",
     "postinstall": "prisma generate",
     "jobs:sync": "tsx scripts/ingest-jobs.ts",
-    "jobs:watch": "tsx scripts/watch-jobs.ts"
+    "jobs:watch": "tsx scripts/watch-jobs.ts",
+    "outreach:weekday": "tsx scripts/auto-apply-weekday.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
+    "@types/nodemailer": "^8.0.2",
     "lucide-react": "^1.84.0",
     "next": "16.4.6",
+    "nodemailer": "^10.6.6",
     "prisma": "^6.19.3",
     "react": "19.3.0",
     "react-dom": "19.3.0"
