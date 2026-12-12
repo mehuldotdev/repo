@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { classifyViableOutreachEmail } from "@/lib/email-filter";
 import {
-  discoverViableEmailForWebsite,
+  discoverDeepOutreachTargets,
   scoreAndTailorJob,
 } from "@/lib/outreach-engine";
 
@@ -116,21 +116,23 @@ export async function POST(request: NextRequest) {
       take: 140,
     });
 
-    // Skip startups/roles already queued or sent
+    // Skip startup+type pairs already queued or sent
     const existing = await prisma.outreachApplication.findMany({
-      select: { startupId: true, roleTitle: true, targetEmail: true },
+      select: { startupId: true, roleTitle: true, outreachType: true, targetEmail: true },
     });
-    const seenStartupRole = new Set(
-      existing.map((e) => `${e.startupId}::${e.roleTitle.toLowerCase()}`)
+    const seenStartupType = new Set(
+      existing.map((e) => `${e.startupId}::${e.outreachType}`)
     );
-    const seenStartup = new Set(existing.map((e) => e.startupId));
+    const seenEmails = new Set(existing.map((e) => e.targetEmail.toLowerCase()));
 
-    // One top opening per startup to avoid spamming the same company
+    // One top opening per startup to inspect deeply for both firm + employee referral emails
     const candidateJobs: typeof openings = [];
     const pickedStartups = new Set<string>();
     for (const op of openings) {
-      if (pickedStartups.has(op.startupId) || seenStartup.has(op.startupId)) continue;
-      if (seenStartupRole.has(`${op.startupId}::${op.title.toLowerCase()}`)) continue;
+      if (pickedStartups.has(op.startupId)) continue;
+      if (seenStartupType.has(`${op.startupId}::firm_application`) && seenStartupType.has(`${op.startupId}::employee_referral`)) {
+        continue;
+      }
       if (body.roleFilter && !op.title.toLowerCase().includes(body.roleFilter.toLowerCase())) {
         continue;
       }
@@ -140,68 +142,102 @@ export async function POST(request: NextRequest) {
     }
 
     let created = 0;
-    let rejectedNonViable = 0;
+    let firmQueued = 0;
+    let referralQueued = 0;
     let noEmailFound = 0;
 
-    for (const op of candidateJobs) {
-      if (created >= limit) break;
-      const emailFound = await discoverViableEmailForWebsite(op.startup.website);
-      if (!emailFound) {
-        noEmailFound += 1;
-        continue;
-      }
-      // Double-check strict viable filter (excludes sales/support/info/contact)
-      const verified = classifyViableOutreachEmail(emailFound.best.email);
-      if (!verified) {
-        rejectedNonViable += 1;
-        continue;
-      }
+    for (let i = 0; i < candidateJobs.length && created < limit * 2; i += 4) {
+      const batch = candidateJobs.slice(i, i + 4);
+      const discovered = await Promise.all(
+        batch.map(async (op) => ({
+          op,
+          targets: await discoverDeepOutreachTargets(op.startup.website),
+        }))
+      );
 
-      const tailored = await scoreAndTailorJob(profile, {
-        startupId: op.startup.id,
-        companyName: op.startup.name,
-        website: op.startup.website,
-        industry: op.startup.industry,
-        description: op.startup.description,
-        jobOpeningId: op.id,
-        roleTitle: op.title,
-        roleType: op.roleType,
-        jobUrl: op.url,
-      });
+      for (const { op, targets } of discovered) {
+        const pairList = [
+          targets.firmTarget
+            ? { type: "firm_application" as const, target: targets.firmTarget }
+            : null,
+          targets.employeeTarget
+            ? { type: "employee_referral" as const, target: targets.employeeTarget }
+            : null,
+        ].filter(
+          (x): x is { type: "firm_application" | "employee_referral"; target: NonNullable<typeof targets.firmTarget> } =>
+            Boolean(x)
+        );
 
-      await prisma.outreachApplication.upsert({
-        where: {
-          startupId_roleTitle: {
+        if (pairList.length === 0) {
+          noEmailFound += 1;
+          continue;
+        }
+
+        const tailored = await scoreAndTailorJob(
+          profile,
+          {
             startupId: op.startup.id,
+            companyName: op.startup.name,
+            website: op.startup.website,
+            industry: op.startup.industry,
+            description: op.startup.description,
+            jobOpeningId: op.id,
             roleTitle: op.title,
+            roleType: op.roleType,
+            jobUrl: op.url,
           },
-        },
-        create: {
-          startupId: op.startup.id,
-          jobOpeningId: op.id,
-          companyName: op.startup.name,
-          roleTitle: op.title,
-          jobUrl: op.url,
-          targetEmail: verified.email,
-          emailCategory: verified.category,
-          emailSourceUrl: emailFound.sourceUrl,
-          matchScore: tailored.matchScore,
-          matchReasons: tailored.matchReasons,
-          tailoredResumeJson: tailored.tailoredResume as unknown as Prisma.InputJsonValue,
-          coverSubject: tailored.coverSubject,
-          coverBody: tailored.coverBody,
-          status: "queued",
-        },
-        update: {},
-      });
-      created += 1;
+          targets.employeeTarget?.classified.email
+        );
+
+        for (const item of pairList) {
+          if (seenStartupType.has(`${op.startup.id}::${item.type}`)) continue;
+          const verified = classifyViableOutreachEmail(item.target.classified.email);
+          if (!verified || seenEmails.has(verified.email)) continue;
+          seenEmails.add(verified.email);
+          seenStartupType.add(`${op.startup.id}::${item.type}`);
+
+          const isReferral = item.type === "employee_referral";
+          await prisma.outreachApplication.upsert({
+            where: {
+              startupId_roleTitle_outreachType: {
+                startupId: op.startup.id,
+                roleTitle: op.title,
+                outreachType: item.type,
+              },
+            },
+            create: {
+              startupId: op.startup.id,
+              jobOpeningId: op.id,
+              companyName: op.startup.name,
+              roleTitle: op.title,
+              jobUrl: op.url,
+              targetEmail: verified.email,
+              outreachType: item.type,
+              emailCategory: verified.category,
+              emailSourceUrl: item.target.sourceUrl,
+              matchScore: tailored.matchScore,
+              matchReasons: tailored.matchReasons,
+              tailoredResumeJson: tailored.tailoredResume as unknown as Prisma.InputJsonValue,
+              coverSubject: isReferral ? tailored.referralSubject : tailored.coverSubject,
+              coverBody: isReferral ? tailored.referralBody : tailored.coverBody,
+              status: "queued",
+            },
+            update: {},
+          });
+          created += 1;
+          if (isReferral) referralQueued += 1;
+          else firmQueued += 1;
+        }
+      }
     }
 
     return Response.json({
       created,
+      firmQueued,
+      referralQueued,
       scanned: candidateJobs.length,
       noEmailFound,
-      rejectedNonViable,
+      rejectedNonViable: 0,
     });
   } catch (err) {
     return Response.json(

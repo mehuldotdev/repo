@@ -30,6 +30,13 @@ export interface TailoredOutput {
   tailoredResume: TailoredResumeData;
   coverSubject: string;
   coverBody: string;
+  referralSubject: string;
+  referralBody: string;
+}
+
+export interface DeepOutreachTargets {
+  firmTarget: { classified: ClassifiedEmail; sourceUrl: string } | null;
+  employeeTarget: { classified: ClassifiedEmail; sourceUrl: string } | null;
 }
 
 function asProjects(val: unknown): ResumeProject[] {
@@ -77,7 +84,6 @@ function isCompanyDomainMatch(email: string, companyHost: string): boolean {
   const emailDom = email.split("@", 2)[1]?.toLowerCase() ?? "";
   const cleanHost = companyHost.toLowerCase().replace(/^www\./, "");
   if (!emailDom || !cleanHost) return false;
-  // Exact match, subdomain match, or shared registrable brand root (e.g. bigsteptech.com vs bigstep.com)
   if (emailDom === cleanHost || emailDom.endsWith(`.${cleanHost}`) || cleanHost.endsWith(`.${emailDom}`)) {
     return true;
   }
@@ -86,13 +92,82 @@ function isCompanyDomainMatch(email: string, companyHost: string): boolean {
   return emailRoot === hostRoot;
 }
 
+async function fetchHtmlPage(url: string): Promise<{ finalUrl: string; html: string } | null> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3200);
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36",
+      },
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const ctype = (res.headers.get("content-type") ?? "").toLowerCase();
+    if (!ctype.includes("text/html")) return null;
+    return { finalUrl: res.url || url, html: await res.text() };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchGithubOrgEmployeeEmails(
+  orgSlug: string,
+  companyHost: string,
+  rawFound: Map<string, string>
+): Promise<void> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    const reposRes = await fetch(
+      `https://api.github.com/orgs/${encodeURIComponent(orgSlug)}/repos?sort=updated&per_page=3`,
+      { signal: controller.signal, headers: { "User-Agent": "ncr-startup-scout" } }
+    );
+    clearTimeout(timer);
+    if (!reposRes.ok) return;
+    const repos = (await reposRes.json()) as Array<{ name?: string }>;
+    for (const repo of repos.slice(0, 2)) {
+      if (!repo?.name) continue;
+      try {
+        const cCtrl = new AbortController();
+        const cTimer = setTimeout(() => cCtrl.abort(), 3000);
+        const commitsRes = await fetch(
+          `https://api.github.com/repos/${encodeURIComponent(orgSlug)}/${encodeURIComponent(repo.name)}/commits?per_page=10`,
+          { signal: cCtrl.signal, headers: { "User-Agent": "ncr-startup-scout" } }
+        );
+        clearTimeout(cTimer);
+        if (!commitsRes.ok) continue;
+        const commits = (await commitsRes.json()) as Array<{
+          commit?: { author?: { email?: string } };
+          html_url?: string;
+        }>;
+        for (const cm of commits) {
+          const em = (cm.commit?.author?.email ?? "").toLowerCase().trim();
+          if (em && isCompanyDomainMatch(em, companyHost) && !rawFound.has(em)) {
+            rawFound.set(em, cm.html_url ?? `https://github.com/${orgSlug}`);
+          }
+        }
+      } catch {
+        continue;
+      }
+    }
+  } catch {
+    // ignore GitHub API failures
+  }
+}
+
 /**
- * Crawls a startup's public website for viable, MX-verified, company-domain hiring/founder emails (never sales/support).
+ * Deeply crawls a startup's public pages (/careers, /team, /about, /engineering, /leadership, etc.),
+ * internal links, and linked public GitHub org commits to find BOTH:
+ * 1) A firm hiring/careers email (`firmTarget`)
+ * 2) A specific company employee/engineer/founder email (`employeeTarget`) for a referral ask.
  */
-export async function discoverViableEmailForWebsite(
+export async function discoverDeepOutreachTargets(
   website: string | null
-): Promise<{ best: ClassifiedEmail; sourceUrl: string } | null> {
-  if (!website) return null;
+): Promise<DeepOutreachTargets> {
+  if (!website) return { firmTarget: null, employeeTarget: null };
   let root: string;
   let host: string;
   try {
@@ -101,68 +176,133 @@ export async function discoverViableEmailForWebsite(
     root = `${parsed.protocol}//${parsed.host}`;
     host = parsed.hostname;
   } catch {
-    return null;
+    return { firmTarget: null, employeeTarget: null };
   }
 
-  const paths = ["/careers", "/contact", "/about", ""];
+  const seedPaths = [
+    "",
+    "/careers",
+    "/jobs",
+    "/team",
+    "/about",
+    "/about-us",
+    "/leadership",
+    "/people",
+    "/engineering",
+    "/contact",
+  ];
   const rawFound = new Map<string, string>();
+  const extraUrls = new Set<string>();
+  let githubOrg: string | null = null;
 
-  for (const path of paths) {
-    const url = `${root}${path}`;
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3000);
-      const res = await fetch(url, {
-        signal: controller.signal,
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36",
-        },
-      });
-      clearTimeout(timer);
-      if (!res.ok) continue;
-      const ctype = (res.headers.get("content-type") ?? "").toLowerCase();
-      if (!ctype.includes("text/html")) continue;
-      const html = await res.text();
-      const matches = html.match(EMAIL_REGEX) ?? [];
+  // Fetch seed pages in batches of 5 for speed
+  for (let i = 0; i < seedPaths.length; i += 5) {
+    const batch = seedPaths.slice(i, i + 5);
+    const pages = await Promise.all(batch.map((p) => fetchHtmlPage(`${root}${p}`)));
+    for (const page of pages) {
+      if (!page) continue;
+      const matches = page.html.match(EMAIL_REGEX) ?? [];
       for (const em of matches) {
-        if (!rawFound.has(em.toLowerCase())) {
-          rawFound.set(em.toLowerCase(), res.url || url);
+        const low = em.toLowerCase();
+        if (!rawFound.has(low)) {
+          rawFound.set(low, page.finalUrl);
         }
       }
-      const viableNow = pickBestViableEmails(Array.from(rawFound.keys())).filter((v) =>
-        isCompanyDomainMatch(v.email, host)
-      );
-      if (viableNow.some((v) => v.category === "hiring_hr") && (await hasValidMxRecord(viableNow[0].email))) {
-        return {
-          best: viableNow[0],
-          sourceUrl: rawFound.get(viableNow[0].email) ?? url,
-        };
+      if (!githubOrg) {
+        const ghMatch = page.html.match(/https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9_-]+)/i);
+        if (ghMatch?.[1] && !["orgs", "topics", "features", "marketplace"].includes(ghMatch[1].toLowerCase())) {
+          githubOrg = ghMatch[1];
+        }
       }
-    } catch {
-      continue;
+      // Collect internal team/people/leadership/founder/blog links from homepage & about
+      const hrefRegex = /href=["']([^"']+)["']/gi;
+      let m: RegExpExecArray | null;
+      while ((m = hrefRegex.exec(page.html)) !== null) {
+        const href = m[1];
+        if (!/(team|people|leadership|founder|about|career|engineering)/i.test(href)) continue;
+        try {
+          const resolved = new URL(href, root);
+          if (resolved.hostname === host && extraUrls.size < 4) {
+            extraUrls.add(resolved.href);
+          }
+        } catch {
+          continue;
+        }
+      }
     }
   }
+
+  // Follow up to 4 internal team/leadership links + linked GitHub org in parallel
+  const extraTasks: Array<Promise<unknown>> = Array.from(extraUrls)
+    .slice(0, 4)
+    .map(async (u) => {
+      const page = await fetchHtmlPage(u);
+      if (!page) return;
+      for (const em of page.html.match(EMAIL_REGEX) ?? []) {
+        const low = em.toLowerCase();
+        if (!rawFound.has(low)) rawFound.set(low, page.finalUrl);
+      }
+    });
+
+  if (githubOrg) {
+    extraTasks.push(fetchGithubOrgEmployeeEmails(githubOrg, host, rawFound));
+  }
+  await Promise.all(extraTasks);
 
   const viable = pickBestViableEmails(Array.from(rawFound.keys())).filter((v) =>
     isCompanyDomainMatch(v.email, host)
   );
+
+  let firmTarget: DeepOutreachTargets["firmTarget"] = null;
+  let employeeTarget: DeepOutreachTargets["employeeTarget"] = null;
+
   for (const candidate of viable) {
-    if (await hasValidMxRecord(candidate.email)) {
-      return {
-        best: candidate,
-        sourceUrl: rawFound.get(candidate.email) ?? root,
-      };
+    if (!(await hasValidMxRecord(candidate.email))) continue;
+    const src = rawFound.get(candidate.email) ?? root;
+
+    if (!firmTarget && (candidate.category === "hiring_hr" || candidate.category === "general_startup")) {
+      firmTarget = { classified: candidate, sourceUrl: src };
+      continue;
     }
+    if (!employeeTarget && candidate.category === "founder_named") {
+      employeeTarget = { classified: candidate, sourceUrl: src };
+      continue;
+    }
+    if (firmTarget && employeeTarget) break;
   }
-  return null;
+
+  return { firmTarget, employeeTarget };
+}
+
+/**
+ * Legacy helper returning the single best viable email (prefers firm hiring, else employee).
+ */
+export async function discoverViableEmailForWebsite(
+  website: string | null
+): Promise<{ best: ClassifiedEmail; sourceUrl: string } | null> {
+  const { firmTarget, employeeTarget } = await discoverDeepOutreachTargets(website);
+  const picked = firmTarget ?? employeeTarget;
+  if (!picked) return null;
+  return { best: picked.classified, sourceUrl: picked.sourceUrl };
+}
+
+export function extractEmployeeGreetingName(email: string): string {
+  const local = email.split("@", 1)[0] ?? "";
+  if (["founders", "founder", "ceo", "cto", "coo", "engineering", "eng", "tech", "dev"].includes(local)) {
+    return "";
+  }
+  const firstPart = local.split(/[._-]/)[0] ?? "";
+  if (firstPart.length >= 2 && /^[a-z]+$/i.test(firstPart)) {
+    return firstPart.charAt(0).toUpperCase() + firstPart.slice(1).toLowerCase();
+  }
+  return "";
 }
 
 async function fetchJobSnippet(jobUrl: string | null): Promise<string> {
   if (!jobUrl) return "";
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4500);
+    const timer = setTimeout(() => controller.abort(), 4000);
     const res = await fetch(jobUrl, {
       signal: controller.signal,
       headers: {
@@ -188,7 +328,8 @@ async function fetchJobSnippet(jobUrl: string | null): Promise<string> {
 function deterministicTailor(
   profile: MasterProfile,
   job: JobCandidateInput,
-  jdText: string
+  jdText: string,
+  employeeEmail?: string | null
 ): TailoredOutput {
   const projects = asProjects(profile.projectsJson);
   const experience = asExperience(profile.experienceJson);
@@ -196,8 +337,7 @@ function deterministicTailor(
 
   const skillScores = profile.skills.map((skill) => {
     const low = skill.toLowerCase();
-    const hit = jdBlob.includes(low);
-    return { skill, hit };
+    return { skill, hit: jdBlob.includes(low) };
   });
   const matchedSkills = skillScores.filter((s) => s.hit).map((s) => s.skill);
   const orderedSkills = [
@@ -224,21 +364,15 @@ function deterministicTailor(
 
   let score = 55;
   score += Math.min(matchedSkills.length * 8, 30);
-  if (scoredProjects[0] && scoredProjects[0].hits > 0) {
-    score += 8;
-  }
+  if (scoredProjects[0] && scoredProjects[0].hits > 0) score += 8;
   if (/intern|fresher|junior|0-1|0-2|entry/i.test(job.roleTitle) || job.roleType === "internship" || job.roleType === "fresher") {
     score += 10;
   }
   score = Math.min(score, 96);
 
   const reasons: string[] = [];
-  if (matchedSkills.length > 0) {
-    reasons.push(`Skill overlap: ${matchedSkills.slice(0, 5).join(", ")}`);
-  }
-  if (topProj) {
-    reasons.push(`Relevant project: ${topProj.name}`);
-  }
+  if (matchedSkills.length > 0) reasons.push(`Skill overlap: ${matchedSkills.slice(0, 5).join(", ")}`);
+  if (topProj) reasons.push(`Relevant project: ${topProj.name}`);
   if (/intern|fresher/i.test(job.roleTitle) || job.roleType === "internship") {
     reasons.push("Matches intern/fresher target level");
   }
@@ -246,7 +380,7 @@ function deterministicTailor(
   const topStackStr = (matchedSkills.length > 0 ? matchedSkills : orderedSkills).slice(0, 4).join(", ");
   const tailoredSummary =
     profile.summary?.trim() ||
-    `Final-year / early-career developer skilled in ${topStackStr || "full-stack & backend engineering"}, applying for ${job.roleTitle} at ${job.companyName}.`;
+    `B.Tech CSE developer skilled in ${topStackStr || "backend, AI, and full-stack engineering"}, applying for ${job.roleTitle} at ${job.companyName}.`;
 
   const projMention = topProj
     ? `Recently I built ${topProj.name}${topProj.tech ? ` (${topProj.tech})` : ""}, where ${topProj.bullets[0] ?? "I shipped production features end-to-end"}.`
@@ -266,6 +400,20 @@ function deterministicTailor(
     profile.phone ? `${profile.email} | ${profile.phone}` : profile.email,
   ].join("\n");
 
+  const empName = employeeEmail ? extractEmployeeGreetingName(employeeEmail) : "";
+  const referralSubject = `Quick referral request — ${job.roleTitle} at ${job.companyName}`;
+  const referralBody = [
+    empName ? `Hi ${empName},` : `Hi there,`,
+    ``,
+    `Hope you're doing well! I saw ${job.companyName} is hiring for ${job.roleTitle} and noticed your work on the team. ${projMention}`,
+    ``,
+    `If you feel my background (${topStackStr || "Node.js, TypeScript, PostgreSQL, Next.js"}) aligns, would you be open to referring me or pointing me to the right hiring manager? Attached my tailored 1-page resume${linkLine ? ` (${linkLine})` : ""}.`,
+    ``,
+    `Thanks a ton,`,
+    `${profile.fullName}`,
+    profile.phone ? `${profile.email} | ${profile.phone}` : profile.email,
+  ].join("\n");
+
   return {
     matchScore: score,
     matchReasons: reasons,
@@ -278,13 +426,16 @@ function deterministicTailor(
     },
     coverSubject,
     coverBody,
+    referralSubject,
+    referralBody,
   };
 }
 
 async function callLlmTailor(
   profile: MasterProfile,
   job: JobCandidateInput,
-  jdText: string
+  jdText: string,
+  employeeEmail?: string | null
 ): Promise<TailoredOutput | null> {
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   const openaiKey = process.env.OPENAI_API_KEY?.trim();
@@ -292,6 +443,7 @@ async function callLlmTailor(
 
   const projects = asProjects(profile.projectsJson);
   const experience = asExperience(profile.experienceJson);
+  const empName = employeeEmail ? extractEmployeeGreetingName(employeeEmail) : "";
 
   const systemPrompt = [
     "You are an expert technical career assistant.",
@@ -300,7 +452,9 @@ async function callLlmTailor(
     "1. NEVER invent employers, degrees, metrics, or skills not present in MASTER PROFILE.",
     "2. Only reorder skills from MASTER PROFILE so JD-matching ones come first.",
     "3. Select up to 3 most relevant projects from MASTER PROFILE; lightly polish bullet wording to mirror JD terminology without fabricating facts.",
-    "4. Write a concise, high-conversion 4-line outreach email (coverSubject, coverBody) tailored to the role & company.",
+    "4. Write BOTH:",
+    "   - coverSubject & coverBody: concise 4-line direct application email to the company hiring team.",
+    "   - referralSubject & referralBody: concise 4-line polite referral request email to an employee/engineer/founder at the company asking if they'd refer the candidate for the role.",
     "JSON schema:",
     "{",
     '  "matchScore": number (0-100),',
@@ -313,7 +467,9 @@ async function callLlmTailor(
     '    "experience": [{ "role": string, "company": string, "duration": string, "bullets": string[] }]',
     "  },",
     '  "coverSubject": string,',
-    '  "coverBody": string',
+    '  "coverBody": string,',
+    '  "referralSubject": string,',
+    '  "referralBody": string',
     "}",
   ].join("\n");
 
@@ -339,6 +495,7 @@ async function callLlmTailor(
       industry: job.industry,
       companyDescription: job.description,
       jdSnippet: jdText,
+      employeeGreetingName: empName || null,
     },
   });
 
@@ -387,12 +544,12 @@ async function callLlmTailor(
     const parsed = JSON.parse(rawJsonText) as TailoredOutput;
     if (!parsed?.tailoredResume || !parsed.coverBody) return null;
 
-    // Enforce skill truthfulness: keep only skills present in masterProfile (case-insensitive)
     const allowedSkills = new Map(profile.skills.map((s) => [s.toLowerCase(), s]));
     const verifiedSkills = (parsed.tailoredResume.skills ?? [])
       .map((s) => allowedSkills.get(String(s).toLowerCase()))
       .filter((s): s is string => Boolean(s));
 
+    const fallback = deterministicTailor(profile, job, jdText, employeeEmail);
     return {
       matchScore: Math.min(100, Math.max(0, Number(parsed.matchScore) || 70)),
       matchReasons: Array.isArray(parsed.matchReasons) ? parsed.matchReasons.slice(0, 4) : [],
@@ -403,8 +560,10 @@ async function callLlmTailor(
         projects: asProjects(parsed.tailoredResume.projects).slice(0, 3),
         experience: asExperience(parsed.tailoredResume.experience),
       },
-      coverSubject: parsed.coverSubject || `Application: ${job.roleTitle} — ${profile.fullName}`,
+      coverSubject: parsed.coverSubject || fallback.coverSubject,
       coverBody: parsed.coverBody,
+      referralSubject: parsed.referralSubject || fallback.referralSubject,
+      referralBody: parsed.referralBody || fallback.referralBody,
     };
   } catch {
     return null;
@@ -413,10 +572,11 @@ async function callLlmTailor(
 
 export async function scoreAndTailorJob(
   profile: MasterProfile,
-  job: JobCandidateInput
+  job: JobCandidateInput,
+  employeeEmail?: string | null
 ): Promise<TailoredOutput> {
   const jdText = await fetchJobSnippet(job.jobUrl);
-  const llmRes = await callLlmTailor(profile, job, jdText);
+  const llmRes = await callLlmTailor(profile, job, jdText, employeeEmail);
   if (llmRes) return llmRes;
-  return deterministicTailor(profile, job, jdText);
+  return deterministicTailor(profile, job, jdText, employeeEmail);
 }

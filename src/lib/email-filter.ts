@@ -48,9 +48,12 @@ const REJECT_LOCAL_SUBSTRINGS = [
   "recruitingfraud",
   "webmaster",
   "unsubscribe",
-  // Sales / Marketing / Services / Orders
+  // Sales / Marketing / Services / Orders / PR
   "sales",
   "marketing",
+  "mediarelations",
+  "publicrelations",
+  "investorrelations",
   "clientservice",
   "customerservice",
   "partnership",

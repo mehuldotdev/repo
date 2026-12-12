@@ -23,6 +23,7 @@ interface OutreachAppItem {
   roleTitle: string;
   jobUrl: string | null;
   targetEmail: string;
+  outreachType?: string;
   emailCategory: string;
   emailSourceUrl: string | null;
   matchScore: number;
@@ -683,7 +684,18 @@ export function OutreachPanel({ selectedCity }: { selectedCity: string }) {
                     className="cursor-pointer transition hover:bg-blue-50/40"
                   >
                     <td className="px-4 py-2.5 align-top">
-                      <div className="font-semibold text-slate-900">{app.companyName}</div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-semibold text-slate-900">{app.companyName}</span>
+                        {app.outreachType === "employee_referral" ? (
+                          <span className="rounded bg-purple-50 px-1.5 py-0.5 text-[10px] font-semibold text-purple-700 border border-purple-200">
+                            Referral Ask
+                          </span>
+                        ) : (
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                            Firm Apply
+                          </span>
+                        )}
+                      </div>
                       <div className="text-xs text-slate-600">{app.roleTitle}</div>
                     </td>
                     <td className="px-3 py-2.5 align-top">

@@ -120,6 +120,7 @@ model OutreachApplication {
   roleTitle          String
   jobUrl             String?
   targetEmail        String
+  outreachType       String    @default("firm_application") // "firm_application" | "employee_referral"
   emailCategory      String    // "hiring_hr" | "founder_named" | "general_startup"
   emailSourceUrl     String?
   matchScore         Int       @default(0)
@@ -133,7 +134,7 @@ model OutreachApplication {
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
-  @@unique([startupId, roleTitle])
+  @@unique([startupId, roleTitle, outreachType])
   @@index([status])
   @@index([sentAt])
 }
