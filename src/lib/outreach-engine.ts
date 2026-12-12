@@ -1,3 +1,4 @@
+import dns from "node:dns";
 import type { MasterProfile } from "@prisma/client";
 import {
   pickBestViableEmails,
@@ -61,18 +62,44 @@ function asExperience(val: unknown): ResumeExperience[] {
     .filter((e) => e.role || e.company);
 }
 
+async function hasValidMxRecord(email: string): Promise<boolean> {
+  const domain = email.split("@", 2)[1];
+  if (!domain) return false;
+  try {
+    const records = await dns.promises.resolveMx(domain);
+    return Array.isArray(records) && records.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+function isCompanyDomainMatch(email: string, companyHost: string): boolean {
+  const emailDom = email.split("@", 2)[1]?.toLowerCase() ?? "";
+  const cleanHost = companyHost.toLowerCase().replace(/^www\./, "");
+  if (!emailDom || !cleanHost) return false;
+  // Exact match, subdomain match, or shared registrable brand root (e.g. bigsteptech.com vs bigstep.com)
+  if (emailDom === cleanHost || emailDom.endsWith(`.${cleanHost}`) || cleanHost.endsWith(`.${emailDom}`)) {
+    return true;
+  }
+  const emailRoot = emailDom.split(".").slice(-2).join(".");
+  const hostRoot = cleanHost.split(".").slice(-2).join(".");
+  return emailRoot === hostRoot;
+}
+
 /**
- * Crawls a startup's public website for viable hiring/founder emails (never sales/support).
+ * Crawls a startup's public website for viable, MX-verified, company-domain hiring/founder emails (never sales/support).
  */
 export async function discoverViableEmailForWebsite(
   website: string | null
 ): Promise<{ best: ClassifiedEmail; sourceUrl: string } | null> {
   if (!website) return null;
   let root: string;
+  let host: string;
   try {
     const normalized = website.startsWith("http") ? website : `https://${website}`;
     const parsed = new URL(normalized);
     root = `${parsed.protocol}//${parsed.host}`;
+    host = parsed.hostname;
   } catch {
     return null;
   }
@@ -103,8 +130,10 @@ export async function discoverViableEmailForWebsite(
           rawFound.set(em.toLowerCase(), res.url || url);
         }
       }
-      const viableNow = pickBestViableEmails(Array.from(rawFound.keys()));
-      if (viableNow.some((v) => v.category === "hiring_hr")) {
+      const viableNow = pickBestViableEmails(Array.from(rawFound.keys())).filter((v) =>
+        isCompanyDomainMatch(v.email, host)
+      );
+      if (viableNow.some((v) => v.category === "hiring_hr") && (await hasValidMxRecord(viableNow[0].email))) {
         return {
           best: viableNow[0],
           sourceUrl: rawFound.get(viableNow[0].email) ?? url,
@@ -115,12 +144,18 @@ export async function discoverViableEmailForWebsite(
     }
   }
 
-  const viable = pickBestViableEmails(Array.from(rawFound.keys()));
-  if (viable.length === 0) return null;
-  return {
-    best: viable[0],
-    sourceUrl: rawFound.get(viable[0].email) ?? root,
-  };
+  const viable = pickBestViableEmails(Array.from(rawFound.keys())).filter((v) =>
+    isCompanyDomainMatch(v.email, host)
+  );
+  for (const candidate of viable) {
+    if (await hasValidMxRecord(candidate.email)) {
+      return {
+        best: candidate,
+        sourceUrl: rawFound.get(candidate.email) ?? root,
+      };
+    }
+  }
+  return null;
 }
 
 async function fetchJobSnippet(jobUrl: string | null): Promise<string> {
@@ -311,7 +346,7 @@ async function callLlmTailor(
     let rawJsonText = "";
     if (geminiKey) {
       const resp = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(geminiKey)}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
