@@ -1791,3 +1791,302 @@ def collect_gullyhire(
     )
     metrics["gullyhire"] = stat
     return list(records_by_norm.values())
+
+
+def _infer_wellfound_role_type(title: str, job_type: str, years_min: Any) -> str:
+    lower_t = title.lower()
+    if any(k in lower_t for k in ("backend", "back-end", "node", "django", "golang", "fastapi", "java ", "spring")):
+        return "backend"
+    if any(k in lower_t for k in ("full stack", "fullstack", "full-stack", "mern", "mean")):
+        return "fullstack"
+    if any(k in lower_t for k in ("frontend", "front-end", "react", "next.js", "flutter", "android", "ios")):
+        return "frontend"
+    if any(k in lower_t for k in ("ai", "ml", "machine learning", "data scien", "data analy", "data engineer", "llm", "genai", "computer vision")):
+        return "ai_ml"
+    if "intern" in lower_t or "trainee" in lower_t or "apprentice" in lower_t or job_type.lower() == "internship":
+        return "internship"
+    if years_min == 0 or any(k in lower_t for k in ("fresher", "junior", "jr.", "entry", "graduate")):
+        return "fresher"
+    return "swe"
+
+
+def _hydrate_wellfound_company(
+    client: httpx.Client,
+    slug: str,
+) -> Dict[str, Any]:
+    """Fetch public SSR company page on Wellfound to extract official website, funding & description."""
+    out: Dict[str, Any] = {}
+    if not slug:
+        return out
+    try:
+        resp = client.get(
+            f"https://wellfound.com/company/{slug}",
+            timeout=10.0,
+            follow_redirects=True,
+        )
+        if resp.status_code != 200 or "__NEXT_DATA__" not in resp.text:
+            return out
+        soup = BeautifulSoup(resp.text, "lxml")
+        nd = soup.find("script", id="__NEXT_DATA__")
+        if not nd or not nd.string:
+            return out
+        adata = (
+            json.loads(nd.string)
+            .get("props", {})
+            .get("pageProps", {})
+            .get("apolloState", {})
+            .get("data", {})
+        )
+        if not isinstance(adata, dict):
+            return out
+
+        for k, v in adata.items():
+            if not k.startswith("Startup:") or not isinstance(v, dict):
+                continue
+            website = normalize_website_url(v.get("companyUrl"))
+            if website:
+                out["website"] = website
+            desc = clean_text(v.get("productDescription") or v.get("highConcept") or "")
+            if desc:
+                out["description"] = desc[:320]
+            raised = v.get("totalRaisedAmount")
+            if raised:
+                amt = detect_amount(str(raised))
+                if amt:
+                    out["fundingAmount"] = amt
+            # Extract current round stage if present
+            rounds = v.get("startupRounds")
+            if isinstance(rounds, list) and rounds:
+                r0 = rounds[0]
+                if isinstance(r0, dict) and "__ref" in r0:
+                    r0 = adata.get(r0["__ref"], {})
+                if isinstance(r0, dict) and r0.get("roundType"):
+                    stage = detect_stage(str(r0.get("roundType")))
+                    if stage:
+                        out["fundingStage"] = stage
+            break
+    except Exception:
+        pass
+    return out
+
+
+def collect_wellfound(
+    client: httpx.Client,
+    cities: List[str],
+    query: str,
+    logs: List[str],
+    metrics: Dict[str, Any],
+) -> List[StartupRecord]:
+    """Collect Delhi NCR tech jobs, internships & startups from public Wellfound SSR pages."""
+    pages = [
+        "https://wellfound.com/role/l/software-engineer/new-delhi",
+        "https://wellfound.com/role/l/software-engineer/new-delhi?page=2",
+        "https://wellfound.com/role/l/software-engineer/gurgaon",
+        "https://wellfound.com/role/l/software-engineer/noida",
+        "https://wellfound.com/role/l/full-stack-engineer/new-delhi",
+        "https://wellfound.com/role/l/full-stack-engineer/gurgaon",
+        "https://wellfound.com/role/l/backend-engineer/new-delhi",
+        "https://wellfound.com/role/l/backend-engineer/gurgaon",
+        "https://wellfound.com/role/l/artificial-intelligence-engineer/new-delhi",
+        "https://wellfound.com/role/l/artificial-intelligence-engineer/gurgaon",
+        "https://wellfound.com/role/l/machine-learning-engineer/gurgaon",
+        "https://wellfound.com/role/l/data-scientist/new-delhi",
+        "https://wellfound.com/location/new-delhi",
+        "https://wellfound.com/location/gurgaon",
+        "https://wellfound.com/location/noida",
+    ]
+    stat: Dict[str, Any] = {
+        "source": "wellfound",
+        "url": "https://wellfound.com/location/new-delhi",
+        "status": "ok",
+        "discovered": 0,
+        "extracted": 0,
+        "failed": 0,
+    }
+    tech_include_re = re.compile(
+        r"\b(software|backend|back-end|frontend|front-end|full\s*stack|fullstack|sde|swe|developer|engineer|engineering|ai|aiml|ml|machine\s*learning|deep\s*learning|genai|llm|data\s*scien\w*|data\s*analy\w*|data\s*engineer\w*|analytics|devops|cloud|cyber\s*security|react|next\.?js|node\.?js|python|java|golang|ios|android|flutter|qa|quality\s*assurance|sdet|testing|automation|web\s*dev\w*|platform)\b",
+        re.IGNORECASE,
+    )
+    non_software_re = re.compile(
+        r"\b(sales|b2b\s+sales|business\s+development|marketing|social\s+media|seo|public\s+relations|partnerships|customer\s+success|customer\s+support|service\s+desk|content\s+creat\w*|content\s+writ\w*|video\s+edit\w*|video\s+strategy|filmmak\w*|graphic\s+design\w*|hr|human\s+resources|legal|accounting|finance|civil|mechanical|electrical|automobile|chemical|pharma\w*|operations|recruiter|gtm\s+engineer\w*)\b",
+        re.IGNORECASE,
+    )
+    pure_design_re = re.compile(r"\b(ui/ux|ux/ui|product\s+design\w*|visual\s+design\w*)\b", re.IGNORECASE)
+    code_token_re = re.compile(r"\b(frontend|front-end|react|next|developer|engineer|software|full\s*stack)\b", re.IGNORECASE)
+
+    q_phrases = [clean_text(p).lower() for p in query.split(",") if clean_text(p)] if query.strip() else []
+    records_by_norm: Dict[str, StartupRecord] = {}
+    slug_by_norm: Dict[str, str] = {}
+    seen_job_ids: set[str] = set()
+    today_iso = datetime.now(timezone.utc).date().isoformat()
+    default_city = "Delhi" if (not cities or "Delhi" in cities) else cities[0]
+
+    for page_url in pages:
+        try:
+            resp = client.get(page_url, timeout=14.0, follow_redirects=True)
+            if resp.status_code != 200 or "__NEXT_DATA__" not in resp.text:
+                stat["failed"] += 1
+                continue
+            soup = BeautifulSoup(resp.text, "lxml")
+            nd = soup.find("script", id="__NEXT_DATA__")
+            if not nd or not nd.string:
+                continue
+            adata = (
+                json.loads(nd.string)
+                .get("props", {})
+                .get("pageProps", {})
+                .get("apolloState", {})
+                .get("data", {})
+            )
+            if not isinstance(adata, dict):
+                continue
+
+            # Map JobListingSearchResult ref -> parent StartupResult
+            job_to_startup: Dict[str, Dict[str, Any]] = {}
+            for k, v in adata.items():
+                if not k.startswith("StartupResult:") or not isinstance(v, dict):
+                    continue
+                for ref_obj in v.get("highlightedJobListings") or []:
+                    if isinstance(ref_obj, dict) and ref_obj.get("__ref"):
+                        job_to_startup[ref_obj["__ref"]] = v
+
+            for j_key, job_obj in adata.items():
+                if not j_key.startswith("JobListingSearchResult:") or not isinstance(job_obj, dict):
+                    continue
+                job_id = str(job_obj.get("id") or "")
+                job_slug = str(job_obj.get("slug") or "")
+                raw_title = clean_text(str(job_obj.get("title") or ""))
+                if not job_id or not raw_title or job_id in seen_job_ids:
+                    continue
+
+                loc_names = job_obj.get("locationNames") or []
+                loc_blob = " ".join(str(x) for x in loc_names if x)
+                city = detect_ncr_city(loc_blob)
+                if not city:
+                    # Skip non-NCR listings that occasionally appear in broader feeds
+                    continue
+                if cities and city not in cities:
+                    continue
+
+                if non_software_re.search(raw_title):
+                    continue
+                if pure_design_re.search(raw_title) and not code_token_re.search(raw_title):
+                    continue
+                if not tech_include_re.search(raw_title):
+                    continue
+
+                startup_meta = job_to_startup.get(j_key) or {}
+                company = clean_text(str(startup_meta.get("name") or ""))
+                if not company:
+                    continue
+
+                job_type = str(job_obj.get("jobType") or "")
+                title = raw_title
+                if job_type.lower() == "internship" and not re.search(
+                    r"\b(intern|internship|trainee|apprentice)\b", title, re.IGNORECASE
+                ):
+                    title = f"{title} (Intern)"
+
+                if q_phrases:
+                    blob = f"{title} {company} {startup_meta.get('highConcept') or ''} {loc_blob}".lower()
+                    if not any(all(tok in blob for tok in ph.split()) for ph in q_phrases):
+                        continue
+
+                seen_job_ids.add(job_id)
+                stat["discovered"] += 1
+                norm = normalize_company_name(company)
+                if not norm:
+                    continue
+
+                live_ts = job_obj.get("liveStartAt")
+                posted_date = today_iso
+                if isinstance(live_ts, (int, float)) and live_ts > 1_600_000_000:
+                    try:
+                        posted_date = datetime.fromtimestamp(live_ts, tz=timezone.utc).date().isoformat()
+                    except Exception:
+                        posted_date = today_iso
+
+                role_type = _infer_wellfound_role_type(title, job_type, job_obj.get("yearsExperienceMin"))
+                job_url = f"https://wellfound.com/jobs/{job_id}-{job_slug}" if job_slug else f"https://wellfound.com/jobs/{job_id}"
+                comp_str = clean_text(str(job_obj.get("compensation") or ""))
+                startup_slug = str(startup_meta.get("slug") or "")
+
+                job_rec = JobRecord(
+                    title=title,
+                    roleType=role_type,
+                    sourceUrl=page_url,
+                    classification="verified_active",
+                    location=city or default_city,
+                    url=job_url,
+                    postedDate=posted_date,
+                )
+
+                if norm in records_by_norm:
+                    rec = records_by_norm[norm]
+                    if not any(j.url == job_rec.url for j in rec.openings):
+                        rec.openings.append(job_rec)
+                else:
+                    concept = clean_text(str(startup_meta.get("highConcept") or ""))
+                    desc_parts = [p for p in [concept, f"Comp: {comp_str}" if comp_str else ""] if p]
+                    industry = "AI & SaaS" if role_type == "ai_ml" else (detect_industry(f"{concept} {title}") or "Software & Tech")
+                    careers_url = (
+                        f"https://wellfound.com/company/{startup_slug}/jobs"
+                        if startup_slug
+                        else job_url
+                    )
+                    rec = StartupRecord(
+                        name=company,
+                        location=city or default_city,
+                        industry=industry,
+                        description=" · ".join(desc_parts)[:300] or f"Wellfound {city} tech startup",
+                        careersUrl=careers_url,
+                        operatingStatus="verified_active",
+                        openings=[job_rec],
+                        sourceUrls=[page_url, job_url],
+                    )
+                    rec.set_field_source("location", page_url, "third_party")
+                    records_by_norm[norm] = rec
+                    if startup_slug:
+                        slug_by_norm[norm] = startup_slug
+        except Exception as exc:
+            stat["failed"] += 1
+            logs.append(f"[wellfound:{page_url}] error: {exc}")
+
+    # Prioritize startups offering intern/trainee roles when hydrating official websites & metadata
+    slug_items = sorted(
+        slug_by_norm.items(),
+        key=lambda item: (
+            0
+            if any(
+                j.roleType == "internship"
+                or any(tok in j.title.lower() for tok in ("intern", "trainee", "apprentice"))
+                for j in records_by_norm[item[0]].openings
+            )
+            else 1
+        ),
+    )[:100]
+    if slug_items:
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            hydrated = list(
+                pool.map(lambda item: (item[0], _hydrate_wellfound_company(client, item[1])), slug_items)
+            )
+        for norm, info in hydrated:
+            rec = records_by_norm.get(norm)
+            if not rec or not info:
+                continue
+            if info.get("website") and not rec.website:
+                rec.website = info["website"]
+                rec.set_field_source("website", f"https://wellfound.com/company/{slug_by_norm[norm]}", "third_party")
+            if info.get("description") and (not rec.description or len(info["description"]) > len(rec.description)):
+                rec.description = info["description"]
+            if info.get("fundingAmount") and not rec.fundingAmount:
+                rec.fundingAmount = info["fundingAmount"]
+            if info.get("fundingStage") and not rec.fundingStage:
+                rec.fundingStage = info["fundingStage"]
+
+    stat["extracted"] = len(records_by_norm)
+    logs.append(
+        f"[wellfound] extracted {len(seen_job_ids)} NCR tech roles -> {len(records_by_norm)} startups"
+    )
+    metrics["wellfound"] = stat
+    return list(records_by_norm.values())

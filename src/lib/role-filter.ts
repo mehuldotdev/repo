@@ -1,0 +1,73 @@
+/**
+ * Shared filter enforcing that automated & queued outreach targets ONLY
+ * intern/trainee-level openings within software engineering, AI/ML, full-stack,
+ * backend, frontend, mobile, QA/testing, DevOps/cloud, and data domains.
+ */
+
+export const OUTREACH_ELIGIBLE_ROLE_TYPES = [
+  "internship",
+  "ai_ml",
+  "backend",
+  "fullstack",
+  "frontend",
+  "swe",
+  "fresher",
+] as const;
+
+const AGGREGATOR_OR_FOREIGN_NOISE_RE =
+  /\bhiring\s*\(\s*\d+\s*jobs?\b|^hiring\b.*\bjobs?\b|^paid\s+internships?$|développeur|^stage\s*-/i;
+
+const INTERN_LEVEL_RE =
+  /\b(intern|internship|interns|trainee|apprentice|apprenticeship|co\s*op|wintern)\b/i;
+
+const SENIOR_OR_EXPERIENCED_RE =
+  /\b(senior|sr|staff|principal|lead|manager|director|vp|avp|head\s+of|architect|executive|specialist|consultant|officer|associate\s+software|engineer\s*(?:ii|iii|iv|2|3|4)|sde\s*(?:ii|iii|2|3)|l[123]|level\s*[234])\b/i;
+
+const NON_SOFTWARE_DOMAIN_RE =
+  /\b(sales|b2b\s+sales|business\s+development|bde|bda|telecaller|telecalling|inside\s+sales|lead\s+engagement|lead\s+generation|marketing|social\s+media|seo|sem|growth\s+marketing|digital\s+marketing|affiliate|campus\s+ambassador|brand|public\s+relations|partnerships|account\s+executive|customer\s+success|customer\s+support|service\s+desk|tech\s+support|technical\s+support|it\s+support|helpdesk|content\s+writ\w*|content\s+creat\w*|content\s+develop\w*|copywrit\w*|video\s+edit\w*|video\s+creat\w*|ai\s+video|filmmak\w*|graphic\s+design\w*|fashion|packaging|illustrator|animator|creative\s+content|mechanical|automobile|automotive|civil|structural|structures|electrical|electronics|vlsi|embedded|bms|battery|pcb|hardware|power\s+greenfield|greenfield|modernization|chemical|biotech\w*|pharma\w*|medical|clinical|cad|autocad|solidworks|hvac|manufacturing|supply\s+chain|logistics|procurement|finance|accounting|audit|tax|legal|law|hr|human\s+resources|recruit\w*|talent\s+acquisition|teacher|tutor|instructor|educator|real\s+estate|hospitality|credit\s+risk|non\s+voice|voice\s+process|bpo|data\s+entry|back\s+office|backend\s+ops|data\s+collection|lens\s+creator|gtm\s+engineer\w*)\b/i;
+
+const PURE_DESIGN_RE =
+  /\b(ui\s*ux|ux\s*ui|ux|ui|product\s+design\w*|visual\s+design\w*|figma|multidisciplinary\s+design\w*|creative\s+experience\s+design\w*)\b/i;
+
+const CORE_DEV_FOR_DESIGN_RE =
+  /\b(frontend|front\s*end|react|next|angular|vue|developer|engineer|software|code|coding|web\s+dev\w*|full\s*stack|fullstack)\b/i;
+
+const SOFTWARE_DOMAIN_TOKEN_RE =
+  /\b(software|sde|swe|developer|development|programming|coder|coding|backend|back\s*end|frontend|front\s*end|full\s*stack|fullstack|web\s+dev\w*|web\s+engineering|app\s+dev\w*|mobile|android|ios|flutter|react\s+native|react|next\s*js|node\s*js|angular|vue|typescript|javascript|python|java|golang|rust|c\+\+|c#|dotnet|\.net|php|laravel|ruby|rails|django|flask|fastapi|spring|nestjs|express|mern|mean|ai|aiml|ai\s+ml|artificial\s+intelligence|machine\s+learning|deep\s+learning|genai|gen\s*ai|generative\s+ai|llm|nlp|natural\s+language|computer\s+vision|rag|agentic|prompt\s+engineer\w*|data\s+scien\w*|data\s+analy\w*|data\s+engineer\w*|data\s+ops|mlops|analytics\s+engineer\w*|ai\s+native\s+analytics|business\s+intelligence|power\s*bi|tableau|sql|database|dba|etl|big\s+data|qa|quality\s+assurance|sdet|software\s+test\w*|automation\s+test\w*|manual\s+test\w*|product\s+test\w*|application\s+test\w*|testing|devops|devsecops|cloud|aws|azure|gcp|kubernetes|docker|sre|site\s+reliability|platform\s+engineer\w*|cyber\s*security|infosec|information\s+security|blockchain|web3|solidity|microservices|tech|technology|computer\s+science|ai\s+automation)\b/i;
+
+const SOFTWARE_SPECIFIC_QA_RE =
+  /\b(software|web|app|application|api|automation|sdet|playwright|selenium|cypress)\b/i;
+
+export function isStrictSoftwareInternRole(
+  rawTitle: string,
+  companyName?: string | null
+): boolean {
+  const trimmed = rawTitle.trim();
+  if (trimmed.length < 4) return false;
+  if (AGGREGATOR_OR_FOREIGN_NOISE_RE.test(trimmed)) return false;
+
+  const normalized = trimmed
+    .replace(/[_\-/\(\)\[\]\+,\.]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (SENIOR_OR_EXPERIENCED_RE.test(normalized)) return false;
+  if (!INTERN_LEVEL_RE.test(normalized)) return false;
+  if (NON_SOFTWARE_DOMAIN_RE.test(normalized)) return false;
+
+  if (PURE_DESIGN_RE.test(normalized) && !CORE_DEV_FOR_DESIGN_RE.test(normalized)) {
+    return false;
+  }
+
+  // Exclude pharmaceutical/manufacturing QA roles masquerading as QA interns.
+  if (
+    companyName &&
+    /\bpharma(?:ceutical)?s?\b/i.test(companyName) &&
+    /\b(qa|quality)\b/i.test(normalized) &&
+    !SOFTWARE_SPECIFIC_QA_RE.test(normalized)
+  ) {
+    return false;
+  }
+
+  return SOFTWARE_DOMAIN_TOKEN_RE.test(normalized);
+}

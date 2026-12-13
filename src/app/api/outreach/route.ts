@@ -6,6 +6,10 @@ import {
   discoverDeepOutreachTargets,
   scoreAndTailorJob,
 } from "@/lib/outreach-engine";
+import {
+  isStrictSoftwareInternRole,
+  OUTREACH_ELIGIBLE_ROLE_TYPES,
+} from "@/lib/role-filter";
 
 const DAILY_SAFE_CAP = 25;
 
@@ -89,12 +93,12 @@ export async function POST(request: NextRequest) {
     const limit = Math.min(Math.max(Number(body.limit ?? 15) || 15, 1), 30);
     const cityFilter = (body.city ?? "").trim();
 
-    // Find active intern/fresher/engineering openings at startups with websites
+    // Find active software/AI/ML/data/full-stack intern openings at startups with websites
     const openings = await prisma.jobOpening.findMany({
       where: {
         classification: "verified_active",
         roleType: {
-          in: ["internship", "fresher", "backend", "fullstack", "frontend", "ai_ml", "swe"],
+          in: [...OUTREACH_ELIGIBLE_ROLE_TYPES],
         },
         startup: {
           website: { not: null },
@@ -113,7 +117,7 @@ export async function POST(request: NextRequest) {
         },
       },
       orderBy: [{ postedDate: { sort: "desc", nulls: "last" } }, { discoveredAt: "desc" }],
-      take: 140,
+      take: 600,
     });
 
     // Skip startup+type pairs already queued or sent
@@ -125,10 +129,11 @@ export async function POST(request: NextRequest) {
     );
     const seenEmails = new Set(existing.map((e) => e.targetEmail.toLowerCase()));
 
-    // One top opening per startup to inspect deeply for both firm + employee referral emails
+    // One top software/AI/data intern opening per startup to inspect deeply for firm + employee referral emails
     const candidateJobs: typeof openings = [];
     const pickedStartups = new Set<string>();
     for (const op of openings) {
+      if (!isStrictSoftwareInternRole(op.title, op.startup.name)) continue;
       if (pickedStartups.has(op.startupId)) continue;
       if (seenStartupType.has(`${op.startupId}::firm_application`) && seenStartupType.has(`${op.startupId}::employee_referral`)) {
         continue;

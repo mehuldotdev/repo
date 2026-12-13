@@ -10,6 +10,7 @@ async function main() {
     "linkedin_jobs",
     "unstop_jobs",
     "gullyhire",
+    "wellfound",
     "devsunite",
     "fundingwatcher",
     "mantis",

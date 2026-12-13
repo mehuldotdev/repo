@@ -435,7 +435,7 @@ export function OutreachPanel({ selectedCity }: { selectedCity: string }) {
             </span>
           </div>
           <p className="text-xs text-slate-500">
-            Scores active NCR intern/fresher roles, verifies hiring/founder emails, and generates an editable 1-page resume PDF + 4-line pitch per JD.
+            Scores active NCR software, AI/ML, full-stack & data intern roles, verifies hiring/founder emails, and generates an editable 1-page resume PDF + 4-line pitch per JD.
           </p>
         </div>
 

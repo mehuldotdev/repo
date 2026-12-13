@@ -39,6 +39,7 @@ from sources_directories import (
     collect_mantis,
     collect_unstop_jobs,
     collect_useastra,
+    collect_wellfound,
     collect_yc_directory,
     probe_restricted_sources,
 )
@@ -67,6 +68,7 @@ ALL_SOURCES = [
     "linkedin_jobs",
     "unstop_jobs",
     "gullyhire",
+    "wellfound",
 ]
 
 
@@ -352,6 +354,11 @@ def main() -> None:
             if "gullyhire" in sources:
                 raw_records.extend(
                     collect_gullyhire(client, cities, args.query, logs, source_metrics)
+                )
+
+            if "wellfound" in sources:
+                raw_records.extend(
+                    collect_wellfound(client, cities, args.query, logs, source_metrics)
                 )
 
             probe_restricted_sources(client, logs, source_metrics)

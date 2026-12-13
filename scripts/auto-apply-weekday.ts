@@ -10,6 +10,10 @@ import {
 } from "../src/lib/outreach-engine";
 import { prisma } from "../src/lib/prisma";
 import type { TailoredResumeData } from "../src/lib/resume-pdf";
+import {
+  isStrictSoftwareInternRole,
+  OUTREACH_ELIGIBLE_ROLE_TYPES,
+} from "../src/lib/role-filter";
 
 const DAILY_CAP = Math.min(Number(process.env.OUTREACH_DAILY_CAP ?? "15") || 15, 25);
 const MIN_MATCH_SCORE = Number(process.env.OUTREACH_MIN_SCORE ?? "70") || 70;
@@ -38,12 +42,12 @@ async function main() {
   }
   console.log(`Loaded MasterProfile for ${profile.fullName} (${profile.email}). Querying openings...`);
 
-  // 1. Discover & tailor new viable intern/fresher opportunities into queue
+  // 1. Discover & tailor strict software/AI/ML/data/full-stack intern opportunities into queue
   const openings = await prisma.jobOpening.findMany({
     where: {
       classification: "verified_active",
       roleType: {
-        in: ["internship", "fresher", "backend", "fullstack", "frontend", "ai_ml", "swe"],
+        in: [...OUTREACH_ELIGIBLE_ROLE_TYPES],
       },
       startup: { website: { not: null } },
     },
@@ -53,7 +57,7 @@ async function main() {
       },
     },
     orderBy: [{ postedDate: { sort: "desc", nulls: "last" } }, { discoveredAt: "desc" }],
-    take: 100,
+    take: 600,
   });
 
   const existingApps = await prisma.outreachApplication.findMany({
@@ -66,6 +70,7 @@ async function main() {
   const seenPicked = new Set<string>();
   const toScan = openings
     .filter((op) => {
+      if (!isStrictSoftwareInternRole(op.title, op.startup.name)) return false;
       if (seenPicked.has(op.startupId)) return false;
       if (
         seenStartupType.has(`${op.startupId}::firm_application`) &&
@@ -180,12 +185,13 @@ async function main() {
       matchScore: { gte: MIN_MATCH_SCORE },
     },
     orderBy: [{ matchScore: "desc" }, { createdAt: "asc" }],
-    take: remaining,
+    take: Math.max(remaining * 4, 60),
   });
 
   let sentCount = 0;
   for (const app of readyToSend) {
     if (remaining <= 0) break;
+    if (!isStrictSoftwareInternRole(app.roleTitle, app.companyName)) continue;
     if (!classifyViableOutreachEmail(app.targetEmail)) continue;
 
     if (DRY_RUN) {
@@ -239,11 +245,13 @@ async function main() {
         followUpAt: { lte: new Date() },
       },
       orderBy: { followUpAt: "asc" },
-      take: Math.min(remaining, 4),
+      take: Math.max(Math.min(remaining, 4) * 4, 20),
     });
 
     let followUpsSent = 0;
     for (const app of dueFollowUps) {
+      if (followUpsSent >= 4 || remaining <= 0) break;
+      if (!isStrictSoftwareInternRole(app.roleTitle, app.companyName)) continue;
       if (!classifyViableOutreachEmail(app.targetEmail)) continue;
       const followSubject = `Re: ${app.coverSubject}`;
       const followBody = [
