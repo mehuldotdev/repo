@@ -14,6 +14,7 @@ import {
   isStrictSoftwareInternRole,
   OUTREACH_ELIGIBLE_ROLE_TYPES,
 } from "../src/lib/role-filter";
+import { resolveAndSaveStartupWebsite } from "../src/lib/website-resolver";
 
 const DAILY_CAP = Math.min(Number(process.env.OUTREACH_DAILY_CAP ?? "15") || 15, 25);
 const MIN_MATCH_SCORE = Number(process.env.OUTREACH_MIN_SCORE ?? "70") || 70;
@@ -49,11 +50,10 @@ async function main() {
       roleType: {
         in: [...OUTREACH_ELIGIBLE_ROLE_TYPES],
       },
-      startup: { website: { not: null } },
     },
     include: {
       startup: {
-        select: { id: true, name: true, website: true, industry: true, description: true },
+        select: { id: true, name: true, location: true, website: true, industry: true, description: true },
       },
     },
     orderBy: [{ postedDate: { sort: "desc", nulls: "last" } }, { discoveredAt: "desc" }],
@@ -68,21 +68,38 @@ async function main() {
 
   let queuedNow = 0;
   const seenPicked = new Set<string>();
-  const toScan = openings
-    .filter((op) => {
-      if (!isStrictSoftwareInternRole(op.title, op.startup.name)) return false;
-      if (seenPicked.has(op.startupId)) return false;
-      if (
-        seenStartupType.has(`${op.startupId}::firm_application`) &&
-        seenStartupType.has(`${op.startupId}::employee_referral`)
-      ) {
-        return false;
-      }
-      seenPicked.add(op.startupId);
-      return true;
-    })
-    .slice(0, 24);
-  console.log(`Deep-scanning ${toScan.length} candidate startups for firm + employee referral emails...`);
+  const rawCandidates = openings.filter((op) => {
+    if (!isStrictSoftwareInternRole(op.title, op.startup.name)) return false;
+    if (seenPicked.has(op.startupId)) return false;
+    if (
+      seenStartupType.has(`${op.startupId}::firm_application`) &&
+      seenStartupType.has(`${op.startupId}::employee_referral`)
+    ) {
+      return false;
+    }
+    seenPicked.add(op.startupId);
+    return true;
+  });
+
+  // Ensure startups without stored websites get resolved (bounded per run to avoid search throttling)
+  let resolveAttempts = 0;
+  const toScan: typeof rawCandidates = [];
+  for (const op of rawCandidates) {
+    if (toScan.length >= 28) break;
+    if (!op.startup.website) {
+      if (resolveAttempts >= 16) continue;
+      resolveAttempts += 1;
+      op.startup.website = await resolveAndSaveStartupWebsite(
+        op.startup.id,
+        op.startup.name,
+        op.startup.location
+      );
+      await new Promise((r) => setTimeout(r, 350));
+      if (!op.startup.website) continue;
+    }
+    toScan.push(op);
+  }
+  console.log(`Deep-scanning ${toScan.length} candidate startups (resolved ${resolveAttempts} missing-website lookups)...`);
 
   for (let i = 0; i < toScan.length && queuedNow < 20; i += 4) {
     const batch = toScan.slice(i, i + 4);

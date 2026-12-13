@@ -10,6 +10,7 @@ import {
   isStrictSoftwareInternRole,
   OUTREACH_ELIGIBLE_ROLE_TYPES,
 } from "@/lib/role-filter";
+import { resolveAndSaveStartupWebsite } from "@/lib/website-resolver";
 
 const DAILY_SAFE_CAP = 25;
 
@@ -93,23 +94,21 @@ export async function POST(request: NextRequest) {
     const limit = Math.min(Math.max(Number(body.limit ?? 15) || 15, 1), 30);
     const cityFilter = (body.city ?? "").trim();
 
-    // Find active software/AI/ML/data/full-stack intern openings at startups with websites
+    // Find active software/AI/ML/data/full-stack intern openings at NCR startups
     const openings = await prisma.jobOpening.findMany({
       where: {
         classification: "verified_active",
         roleType: {
           in: [...OUTREACH_ELIGIBLE_ROLE_TYPES],
         },
-        startup: {
-          website: { not: null },
-          ...(cityFilter ? { location: cityFilter } : {}),
-        },
+        ...(cityFilter ? { startup: { location: cityFilter } } : {}),
       },
       include: {
         startup: {
           select: {
             id: true,
             name: true,
+            location: true,
             website: true,
             industry: true,
             description: true,
@@ -132,6 +131,7 @@ export async function POST(request: NextRequest) {
     // One top software/AI/data intern opening per startup to inspect deeply for firm + employee referral emails
     const candidateJobs: typeof openings = [];
     const pickedStartups = new Set<string>();
+    let resolveAttempts = 0;
     for (const op of openings) {
       if (!isStrictSoftwareInternRole(op.title, op.startup.name)) continue;
       if (pickedStartups.has(op.startupId)) continue;
@@ -142,6 +142,16 @@ export async function POST(request: NextRequest) {
         continue;
       }
       pickedStartups.add(op.startupId);
+      if (!op.startup.website) {
+        if (resolveAttempts >= 12) continue;
+        resolveAttempts += 1;
+        op.startup.website = await resolveAndSaveStartupWebsite(
+          op.startup.id,
+          op.startup.name,
+          op.startup.location
+        );
+        if (!op.startup.website) continue;
+      }
       candidateJobs.push(op);
       if (candidateJobs.length >= limit * 2) break;
     }
