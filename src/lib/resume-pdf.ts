@@ -208,11 +208,17 @@ function coerceProjectList(val: unknown): ResumeProject[] {
  */
 export function buildResumeHtml(
   profile: ProfileHeader,
-  tailored: TailoredResumeData
+  tailored: TailoredResumeData,
+  localFontDirUrl?: string
 ): string {
   const contactSegments: string[] = [];
   if (profile.phone) {
-    contactSegments.push(`<span>${esc(profile.phone)}</span>`);
+    const telHref = profile.phone.replace(/[^\d+]/g, "");
+    contactSegments.push(
+      telHref
+        ? `<a href="tel:${esc(telHref)}">${esc(profile.phone)}</a>`
+        : `<span>${esc(profile.phone)}</span>`
+    );
   }
   if (profile.email) {
     contactSegments.push(
@@ -344,25 +350,36 @@ export function buildResumeHtml(
       </div>`
     : "";
 
+  const fontCss = localFontDirUrl
+    ? `@font-face { font-family: "CMU Serif Local"; src: url("${localFontDirUrl}/cmunrm.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: block; }
+  @font-face { font-family: "CMU Serif Local"; src: url("${localFontDirUrl}/cmunbx.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: block; }
+  @font-face { font-family: "CMU Serif Local"; src: url("${localFontDirUrl}/cmunti.ttf") format("truetype"); font-weight: 400; font-style: italic; font-display: block; }
+  @font-face { font-family: "CMU Serif Local"; src: url("${localFontDirUrl}/cmunbi.ttf") format("truetype"); font-weight: 700; font-style: italic; font-display: block; }`
+    : "";
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <title>${esc(profile.fullName)} - ${esc(tailored.targetTitle)}</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/dreampulse/computer-modern-web-font@master/fonts.css" />
+${localFontDirUrl ? "" : '<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/dreampulse/computer-modern-web-font@master/fonts.css" />'}
 <style>
+  ${fontCss}
   @page { size: A4; margin: 10mm 12mm 9.5mm 12mm; }
   * { box-sizing: border-box; }
   body {
-    font-family: "Computer Modern Serif", "Latin Modern Roman", "CMU Serif", "Liberation Serif", "Times New Roman", Georgia, serif;
+    font-family: "CMU Serif Local", "Computer Modern Serif", "Latin Modern Roman", "CMU Serif", "Liberation Serif", "Times New Roman", Georgia, serif;
     color: #000000;
     font-size: 9.85pt;
     line-height: 1.26;
     margin: 0;
     padding: 0;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: geometricPrecision;
   }
   a {
     color: #000000;
+    display: inline-block;
     text-decoration: underline;
     text-underline-offset: 2px;
     text-decoration-thickness: 0.65pt;

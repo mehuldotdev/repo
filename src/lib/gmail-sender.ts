@@ -26,8 +26,9 @@ export function renderHtmlToPdfBuffer(html: string): Promise<Buffer> {
       "with sync_playwright() as p:",
       "  b = p.chromium.launch(headless=True)",
       "  pg = b.new_page()",
-      "  pg.goto('file://' + sys.argv[1], wait_until='networkidle')",
-      "  pg.pdf(path=sys.argv[2], format='A4', print_background=True)",
+      "  pg.goto('file://' + sys.argv[1], wait_until='load')",
+      "  pg.evaluate('() => document.fonts.ready')",
+      "  pg.pdf(path=sys.argv[2], format='A4', print_background=True, prefer_css_page_size=True, tagged=True)",
       "  b.close()",
     ].join("\n");
 
@@ -59,7 +60,10 @@ export async function renderTailoredResumePdf(
   profile: ProfileHeader,
   tailored: TailoredResumeData
 ): Promise<{ html: string; pdfBuffer: Buffer | null }> {
-  const html = buildResumeHtml(profile, tailored);
+  const fontDir = path.resolve("assets", "fonts");
+  const hasLocalFonts = fs.existsSync(path.join(fontDir, "cmunrm.ttf"));
+  const localFontUrl = hasLocalFonts ? `file://${fontDir.replace(/\\/g, "/")}` : undefined;
+  const html = buildResumeHtml(profile, tailored, localFontUrl);
   try {
     const pdfBuffer = await renderHtmlToPdfBuffer(html);
     return { html, pdfBuffer };
