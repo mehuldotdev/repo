@@ -344,7 +344,11 @@ function deterministicTailor(
 
   const skillScores = profile.skills.map((skill) => {
     const low = skill.toLowerCase();
-    return { skill, hit: jdBlob.includes(low) };
+    const hit =
+      low.length <= 2
+        ? new RegExp(`\\b${low.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(jdBlob)
+        : jdBlob.includes(low);
+    return { skill, hit };
   });
   const matchedSkills = skillScores.filter((s) => s.hit).map((s) => s.skill);
   const orderedSkills = [
@@ -458,8 +462,9 @@ async function callLlmTailor(
     "STRICT TRUTHFULNESS RULES:",
     "1. NEVER invent employers, degrees, metrics, or skills not present in MASTER PROFILE.",
     "2. Only reorder skills from MASTER PROFILE so JD-matching ones come first.",
-    "3. Select up to 3 most relevant projects from MASTER PROFILE; lightly polish bullet wording to mirror JD terminology without fabricating facts.",
-    "4. Write BOTH:",
+    "3. Keep ALL experience entries from MASTER PROFILE verbatim or lightly aligned (NEVER omit experience).",
+    "4. Select ALL 3 projects from MASTER PROFILE ordered by JD relevance (preserve project links); lightly polish bullet wording to mirror JD terminology without fabricating facts.",
+    "5. Write BOTH:",
     "   - coverSubject & coverBody: concise 4-line direct application email to the company hiring team.",
     "   - referralSubject & referralBody: concise 4-line polite referral request email to an employee/engineer/founder at the company asking if they'd refer the candidate for the role.",
     "JSON schema:",
@@ -557,6 +562,25 @@ async function callLlmTailor(
       .filter((s): s is string => Boolean(s));
 
     const fallback = deterministicTailor(profile, job, jdText, employeeEmail);
+    const parsedProj = asProjects(parsed.tailoredResume.projects);
+    const projectByName = new Map(projects.map((p) => [p.name.toLowerCase(), p]));
+    const mergedProjects: ResumeProject[] = [];
+    const seenProjNames = new Set<string>();
+    for (const p of [...parsedProj, ...projects]) {
+      const key = p.name.toLowerCase();
+      if (seenProjNames.has(key)) continue;
+      seenProjNames.add(key);
+      const orig = projectByName.get(key);
+      mergedProjects.push({
+        ...p,
+        link: p.link || orig?.link,
+        tech: p.tech || orig?.tech,
+        bullets: p.bullets.length > 0 ? p.bullets : (orig?.bullets ?? []),
+      });
+      if (mergedProjects.length >= 3) break;
+    }
+    const parsedExp = asExperience(parsed.tailoredResume.experience);
+
     return {
       matchScore: Math.min(100, Math.max(0, Number(parsed.matchScore) || 70)),
       matchReasons: Array.isArray(parsed.matchReasons) ? parsed.matchReasons.slice(0, 4) : [],
@@ -564,8 +588,8 @@ async function callLlmTailor(
         targetTitle: parsed.tailoredResume.targetTitle || job.roleTitle,
         summary: parsed.tailoredResume.summary || profile.summary || "",
         skills: verifiedSkills.length > 0 ? verifiedSkills : profile.skills,
-        projects: asProjects(parsed.tailoredResume.projects).slice(0, 3),
-        experience: asExperience(parsed.tailoredResume.experience),
+        projects: mergedProjects.length > 0 ? mergedProjects : projects.slice(0, 3),
+        experience: parsedExp.length > 0 ? parsedExp : experience,
       },
       coverSubject: parsed.coverSubject || fallback.coverSubject,
       coverBody: parsed.coverBody,
