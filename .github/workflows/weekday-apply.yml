@@ -2,9 +2,15 @@ name: NCR Weekday Auto-Apply (Mon-Fri)
 
 on:
   schedule:
-    # Monday to Friday at 10:30 AM IST (05:00 UTC) and 4:30 PM IST (11:00 UTC)
-    - cron: "0 5 * * 1-5"
-    - cron: "0 11 * * 1-5"
+    # Off-peak Mon-Fri IST slots (avoids :00 GitHub cron congestion): ~10:47 AM, 12:13 PM, 2:59 PM, 4:49 PM IST
+    - cron: "17 5 * * 1-5"
+    - cron: "43 6 * * 1-5"
+    - cron: "29 9 * * 1-5"
+    - cron: "19 11 * * 1-5"
+  workflow_run:
+    # Backup trigger whenever live job sync finishes on a weekday during IST daytime
+    workflows: ["NCR Live Jobs Pulse"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       daily_cap:
@@ -48,6 +54,7 @@ jobs:
           collector/.venv/bin/playwright install chromium
 
       - name: Sync fresh LinkedIn & NCR job postings first
+        if: github.event_name != 'workflow_run'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           SCOUT_SINCE_DATE: "2026-06-01"
@@ -61,4 +68,5 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OUTREACH_DAILY_CAP: ${{ inputs.daily_cap || '15' }}
           OUTREACH_DRY_RUN: ${{ inputs.dry_run || 'false' }}
+          FORCE_SEND_NOW: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
         run: npx --yes tsx scripts/auto-apply-weekday.ts

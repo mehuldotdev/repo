@@ -20,17 +20,33 @@ const DAILY_CAP = Math.min(Number(process.env.OUTREACH_DAILY_CAP ?? "15") || 15,
 const MIN_MATCH_SCORE = Number(process.env.OUTREACH_MIN_SCORE ?? "70") || 70;
 const DRY_RUN = process.env.OUTREACH_DRY_RUN === "true";
 
-function isIstWeekday(): boolean {
-  const istDay = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Asia/Kolkata",
-    weekday: "short",
-  }).format(new Date());
-  return !["Sat", "Sun"].includes(istDay);
+const IST_OFFSET_MS = 330 * 60 * 1000;
+
+function getIstClock(): { isWeekday: boolean; hour: number; startOfDayUtc: Date } {
+  const istNow = new Date(Date.now() + IST_OFFSET_MS);
+  const day = istNow.getUTCDay(); // 0 = Sun, 6 = Sat
+  const hour = istNow.getUTCHours();
+  const istMidnight = new Date(istNow);
+  istMidnight.setUTCHours(0, 0, 0, 0);
+  return {
+    isWeekday: day >= 1 && day <= 5,
+    hour,
+    startOfDayUtc: new Date(istMidnight.getTime() - IST_OFFSET_MS),
+  };
 }
 
 async function main() {
-  if (!isIstWeekday() && process.env.FORCE_WEEKEND !== "true") {
+  const ist = getIstClock();
+  if (!ist.isWeekday && process.env.FORCE_WEEKEND !== "true") {
     console.log("Skipping automated outreach on weekend (Mon-Fri IST schedule).");
+    return;
+  }
+  if (
+    (ist.hour < 8 || ist.hour >= 21) &&
+    process.env.FORCE_SEND_NOW !== "true" &&
+    process.env.FORCE_WEEKEND !== "true"
+  ) {
+    console.log(`Outside IST daytime window (current IST hour=${ist.hour}; allowed 08-20). Skipping.`);
     return;
   }
 
@@ -181,11 +197,9 @@ async function main() {
   }
   console.log(`Discovered & queued ${queuedNow} new viable matches.`);
 
-  // 2. Check remaining daily send quota
-  const startOfDay = new Date();
-  startOfDay.setHours(0, 0, 0, 0);
+  // 2. Check remaining daily send quota (anchored to IST midnight)
   const sentToday = await prisma.outreachApplication.count({
-    where: { status: { in: ["sent", "replied"] }, sentAt: { gte: startOfDay } },
+    where: { status: { in: ["sent", "replied"] }, sentAt: { gte: ist.startOfDayUtc } },
   });
   let remaining = Math.max(0, DAILY_CAP - sentToday);
   console.log(`Sent today: ${sentToday}/${DAILY_CAP}. Remaining quota: ${remaining}`);
