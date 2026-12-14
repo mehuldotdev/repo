@@ -10,7 +10,11 @@ import {
   isStrictSoftwareInternRole,
   OUTREACH_ELIGIBLE_ROLE_TYPES,
 } from "@/lib/role-filter";
-import { resolveAndSaveStartupWebsite } from "@/lib/website-resolver";
+import {
+  isRecentlyScannedWithoutEmail,
+  markStartupScanMiss,
+  resolveAndSaveStartupWebsite,
+} from "@/lib/website-resolver";
 
 const DAILY_SAFE_CAP = 25;
 
@@ -112,6 +116,8 @@ export async function POST(request: NextRequest) {
             website: true,
             industry: true,
             description: true,
+            lastEnrichStatus: true,
+            lastEnrichedAt: true,
           },
         },
       },
@@ -138,6 +144,14 @@ export async function POST(request: NextRequest) {
       if (seenStartupType.has(`${op.startupId}::firm_application`) && seenStartupType.has(`${op.startupId}::employee_referral`)) {
         continue;
       }
+      if (
+        isRecentlyScannedWithoutEmail(
+          op.startup.lastEnrichStatus,
+          op.startup.lastEnrichedAt
+        )
+      ) {
+        continue;
+      }
       if (body.roleFilter && !op.title.toLowerCase().includes(body.roleFilter.toLowerCase())) {
         continue;
       }
@@ -150,7 +164,10 @@ export async function POST(request: NextRequest) {
           op.startup.name,
           op.startup.location
         );
-        if (!op.startup.website) continue;
+        if (!op.startup.website) {
+          await markStartupScanMiss(op.startup.id, "outreach_no_website");
+          continue;
+        }
       }
       candidateJobs.push(op);
       if (candidateJobs.length >= limit * 2) break;
@@ -185,6 +202,7 @@ export async function POST(request: NextRequest) {
 
         if (pairList.length === 0) {
           noEmailFound += 1;
+          await markStartupScanMiss(op.startup.id, "outreach_no_email");
           continue;
         }
 

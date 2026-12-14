@@ -95,9 +95,10 @@ function isCompanyDomainMatch(email: string, companyHost: string): boolean {
 async function fetchHtmlPage(url: string): Promise<{ finalUrl: string; html: string } | null> {
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3200);
+    const timer = setTimeout(() => controller.abort(), 5000);
     const res = await fetch(url, {
       signal: controller.signal,
+      redirect: "follow",
       headers: {
         "User-Agent":
           "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36",
@@ -107,7 +108,11 @@ async function fetchHtmlPage(url: string): Promise<{ finalUrl: string; html: str
     if (!res.ok) return null;
     const ctype = (res.headers.get("content-type") ?? "").toLowerCase();
     if (!ctype.includes("text/html")) return null;
-    return { finalUrl: res.url || url, html: await res.text() };
+    const rawHtml = await res.text();
+    return {
+      finalUrl: res.url || url,
+      html: rawHtml.replace(/\\u0040|&#64;|&#x40;/gi, "@"),
+    };
   } catch {
     return null;
   }
@@ -190,6 +195,8 @@ export async function discoverDeepOutreachTargets(
     "/people",
     "/engineering",
     "/contact",
+    "/privacy",
+    "/privacy-policy",
   ];
   const rawFound = new Map<string, string>();
   const extraUrls = new Set<string>();

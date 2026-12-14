@@ -227,8 +227,8 @@ export function classifyViableOutreachEmail(raw: string): ClassifiedEmail | null
     return { email: em, category: "general_startup", priority: 3 };
   }
 
-  // Personal / named employee or founder work email (e.g. arvind@, akanksha.singh@)
-  if (/^[a-z]{2,20}(?:[._-][a-z]{2,20})?$/.test(normalizedLocal)) {
+  // Personal / named employee or founder work email (e.g. arvind@, ishan.m@, s.kapoor@, akanksha.singh@)
+  if (/^[a-z]{1,20}(?:[._-][a-z]{1,20}){1,2}$|^[a-z]{2,20}$/.test(normalizedLocal)) {
     return { email: em, category: "founder_named", priority: 2 };
   }
 

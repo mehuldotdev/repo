@@ -14,7 +14,11 @@ import {
   isStrictSoftwareInternRole,
   OUTREACH_ELIGIBLE_ROLE_TYPES,
 } from "../src/lib/role-filter";
-import { resolveAndSaveStartupWebsite } from "../src/lib/website-resolver";
+import {
+  isRecentlyScannedWithoutEmail,
+  markStartupScanMiss,
+  resolveAndSaveStartupWebsite,
+} from "../src/lib/website-resolver";
 
 const DAILY_CAP = Math.min(Number(process.env.OUTREACH_DAILY_CAP ?? "15") || 15, 25);
 const MIN_MATCH_SCORE = Number(process.env.OUTREACH_MIN_SCORE ?? "70") || 70;
@@ -69,7 +73,16 @@ async function main() {
     },
     include: {
       startup: {
-        select: { id: true, name: true, location: true, website: true, industry: true, description: true },
+        select: {
+          id: true,
+          name: true,
+          location: true,
+          website: true,
+          industry: true,
+          description: true,
+          lastEnrichStatus: true,
+          lastEnrichedAt: true,
+        },
       },
     },
     orderBy: [{ postedDate: { sort: "desc", nulls: "last" } }, { discoveredAt: "desc" }],
@@ -93,6 +106,14 @@ async function main() {
     ) {
       return false;
     }
+    if (
+      isRecentlyScannedWithoutEmail(
+        op.startup.lastEnrichStatus,
+        op.startup.lastEnrichedAt
+      )
+    ) {
+      return false;
+    }
     seenPicked.add(op.startupId);
     return true;
   });
@@ -101,9 +122,9 @@ async function main() {
   let resolveAttempts = 0;
   const toScan: typeof rawCandidates = [];
   for (const op of rawCandidates) {
-    if (toScan.length >= 28) break;
+    if (toScan.length >= 36) break;
     if (!op.startup.website) {
-      if (resolveAttempts >= 16) continue;
+      if (resolveAttempts >= 24) continue;
       resolveAttempts += 1;
       op.startup.website = await resolveAndSaveStartupWebsite(
         op.startup.id,
@@ -111,7 +132,10 @@ async function main() {
         op.startup.location
       );
       await new Promise((r) => setTimeout(r, 350));
-      if (!op.startup.website) continue;
+      if (!op.startup.website) {
+        await markStartupScanMiss(op.startup.id, "outreach_no_website");
+        continue;
+      }
     }
     toScan.push(op);
   }
@@ -138,7 +162,10 @@ async function main() {
         (x): x is { type: "firm_application" | "employee_referral"; target: NonNullable<typeof targets.firmTarget> } =>
           Boolean(x)
       );
-      if (pairList.length === 0) continue;
+      if (pairList.length === 0) {
+        await markStartupScanMiss(op.startup.id, "outreach_no_email");
+        continue;
+      }
 
       const tailored = await scoreAndTailorJob(
         profile,

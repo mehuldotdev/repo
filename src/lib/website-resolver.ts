@@ -256,19 +256,22 @@ function buildProbeUrls(parsed: ReturnType<typeof cleanCompanyBase>): string[] {
     urls.push(`https://${parsed.explicitDomain}/`);
   }
   const primary = parsed.brandTokens[0] ?? "";
-  if (parsed.coreSlug.length >= 3 && parsed.coreSlug.length <= 22) {
-    if (/\bai\b/i.test(parsed.displayName) && primary.length >= 3) {
-      urls.push(`https://${primary}.ai/`);
+  const hasExplicitAi = /\bai\b/i.test(parsed.displayName);
+  if (hasExplicitAi && primary.length >= 3) {
+    urls.push(`https://${primary}.ai/`);
+    if (parsed.coreSlug.length >= 3 && parsed.coreSlug.length <= 22) {
+      urls.push(`https://${parsed.coreSlug}.ai/`);
     }
+  }
+  if (parsed.fullSlug && parsed.fullSlug.length >= 4 && parsed.fullSlug.length <= 24) {
+    urls.push(`https://${parsed.fullSlug}.com/`, `https://${parsed.fullSlug}.in/`);
+  }
+  if (parsed.coreSlug.length >= 4 && parsed.coreSlug.length <= 22 && parsed.coreSlug !== parsed.fullSlug) {
     urls.push(
       `https://${parsed.coreSlug}.com/`,
       `https://${parsed.coreSlug}.in/`,
-      `https://${parsed.coreSlug}.ai/`,
       `https://${parsed.coreSlug}.io/`
     );
-  }
-  if (parsed.fullSlug && parsed.fullSlug !== parsed.coreSlug && parsed.fullSlug.length <= 24) {
-    urls.push(`https://${parsed.fullSlug}.com/`, `https://${parsed.fullSlug}.in/`);
   }
   return [...new Set(urls)].slice(0, 6);
 }
@@ -361,4 +364,34 @@ export async function resolveAndSaveStartupWebsite(
     // Non-fatal if another worker updated concurrently
   }
   return site;
+}
+
+const SCAN_MISS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function isRecentlyScannedWithoutEmail(
+  lastEnrichStatus?: string | null,
+  lastEnrichedAt?: Date | null
+): boolean {
+  if (
+    lastEnrichStatus !== "outreach_no_email" &&
+    lastEnrichStatus !== "outreach_no_website"
+  ) {
+    return false;
+  }
+  if (!lastEnrichedAt) return false;
+  return Date.now() - lastEnrichedAt.getTime() < SCAN_MISS_TTL_MS;
+}
+
+export async function markStartupScanMiss(
+  startupId: string,
+  status: "outreach_no_email" | "outreach_no_website"
+): Promise<void> {
+  try {
+    await prisma.startup.update({
+      where: { id: startupId },
+      data: { lastEnrichStatus: status, lastEnrichedAt: new Date() },
+    });
+  } catch {
+    // Non-fatal
+  }
 }
