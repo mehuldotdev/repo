@@ -351,13 +351,13 @@ export function buildResumeHtml(
 <title>${esc(profile.fullName)} - ${esc(tailored.targetTitle)}</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/dreampulse/computer-modern-web-font@master/fonts.css" />
 <style>
-  @page { size: A4; margin: 9.5mm 12mm; }
+  @page { size: A4; margin: 10mm 12mm 9.5mm 12mm; }
   * { box-sizing: border-box; }
   body {
     font-family: "Computer Modern Serif", "Latin Modern Roman", "CMU Serif", "Liberation Serif", "Times New Roman", Georgia, serif;
     color: #000000;
-    font-size: 9.2pt;
-    line-height: 1.18;
+    font-size: 9.85pt;
+    line-height: 1.26;
     margin: 0;
     padding: 0;
   }
@@ -365,39 +365,42 @@ export function buildResumeHtml(
     color: #000000;
     text-decoration: underline;
     text-underline-offset: 2px;
-    text-decoration-thickness: 0.6pt;
+    text-decoration-thickness: 0.65pt;
   }
   header {
     text-align: center;
-    margin-bottom: 4px;
+    margin-bottom: 6px;
   }
   h1.name {
-    font-size: 22pt;
+    font-size: 24pt;
     font-weight: 700;
-    margin: 0 0 2px 0;
+    margin: 0 0 3px 0;
     letter-spacing: 0.1px;
-    line-height: 1.05;
+    line-height: 1.06;
   }
   .contact {
-    font-size: 8.8pt;
-    line-height: 1.2;
+    font-size: 9.2pt;
+    line-height: 1.24;
   }
   .contact .sep {
-    margin: 0 3px;
+    margin: 0 3.5px;
+  }
+  section {
+    break-inside: avoid;
   }
   h2.section-title {
     font-variant: small-caps;
-    font-size: 10.8pt;
+    font-size: 11.4pt;
     font-weight: 400;
-    letter-spacing: 0.35px;
-    border-bottom: 0.75pt solid #000000;
-    padding-bottom: 1px;
-    margin: 5.5px 0 3px 0;
-    line-height: 1.08;
+    letter-spacing: 0.4px;
+    border-bottom: 0.8pt solid #000000;
+    padding-bottom: 1.5px;
+    margin: 8.5px 0 4.5px 0;
+    line-height: 1.1;
   }
   .block {
-    margin-bottom: 3.5px;
-    padding-left: 7px;
+    margin-bottom: 5.5px;
+    padding-left: 8px;
   }
   .edu-block {
     margin-bottom: 0;
@@ -408,28 +411,28 @@ export function buildResumeHtml(
     display: flex;
     justify-content: space-between;
     align-items: baseline;
-    gap: 10px;
+    gap: 8px;
   }
-  .bold { font-weight: 700; font-size: 9.4pt; }
+  .bold { font-weight: 700; font-size: 10pt; }
   .italic, em { font-style: italic; }
   .subheading-sub {
-    font-size: 8.9pt;
-    margin-top: 0.5px;
+    font-size: 9.5pt;
+    margin-top: 1px;
   }
   .right-normal {
     margin-left: auto;
     white-space: nowrap;
-    font-size: 9.1pt;
+    font-size: 9.8pt;
   }
   .right-italic {
     margin-left: auto;
     white-space: nowrap;
     font-style: italic;
-    font-size: 8.8pt;
+    font-size: 9.4pt;
   }
   .proj-heading {
-    font-size: 9.2pt;
-    margin-top: 1px;
+    font-size: 9.6pt;
+    margin-top: 1.5px;
   }
   .proj-heading .bar {
     margin: 0 2px;
@@ -437,25 +440,25 @@ export function buildResumeHtml(
   .proj-link {
     margin-left: auto;
     white-space: nowrap;
-    font-size: 9.1pt;
+    font-size: 9.5pt;
   }
   ul {
-    margin: 1.5px 0 0 14px;
+    margin: 2px 0 0 15px;
     padding: 0;
   }
   li {
-    margin-bottom: 1.2px;
+    margin-bottom: 2px;
     text-align: left;
   }
   .skills-list,
   .achievements-list {
-    padding-left: 7px;
-    font-size: 9pt;
-    line-height: 1.22;
+    padding-left: 8px;
+    font-size: 9.6pt;
+    line-height: 1.3;
   }
   .skill-line,
   .ach-line {
-    margin-bottom: 1.5px;
+    margin-bottom: 2.2px;
   }
 </style>
 </head>

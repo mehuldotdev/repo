@@ -463,7 +463,7 @@ async function callLlmTailor(
     "1. NEVER invent employers, degrees, metrics, or skills not present in MASTER PROFILE.",
     "2. Only reorder skills from MASTER PROFILE so JD-matching ones come first.",
     "3. Keep ALL experience entries from MASTER PROFILE verbatim or lightly aligned (NEVER omit experience).",
-    "4. Select ALL 3 projects from MASTER PROFILE ordered by JD relevance (preserve project links); lightly polish bullet wording to mirror JD terminology without fabricating facts.",
+    "4. Select ALL 3 projects from MASTER PROFILE ordered by JD relevance (preserve project links and keep all 3 bullets per project); lightly polish bullet wording to mirror JD terminology without fabricating facts.",
     "5. Write BOTH:",
     "   - coverSubject & coverBody: concise 4-line direct application email to the company hiring team.",
     "   - referralSubject & referralBody: concise 4-line polite referral request email to an employee/engineer/founder at the company asking if they'd refer the candidate for the role.",
