@@ -138,45 +138,23 @@ const BAD_EXTS = [
   ".woff2",
 ];
 
-const HIRING_TOKENS = [
+const HR_WORD_REGEX = /(?:^|[._-])hr(?:$|[._-])/;
+
+const HR_SUBSTRING_TOKENS = [
   "career",
   "careers",
-  "hiring",
-  "jobs",
-  "job",
   "talent",
   "recruit",
   "recruiting",
   "recruitment",
-  "intern",
-  "internships",
-  "hr",
-  "people",
-  "campus",
-  "placement",
-  "work",
 ];
 
-const LEADER_TOKENS = [
-  "founder",
-  "founders",
-  "ceo",
-  "cto",
-  "coo",
-  "engineering",
-  "eng",
-  "tech",
-  "dev",
-];
-
-const GENERAL_STARTUP_LOCALS = new Set([
-  "hello",
-  "hi",
-  "hey",
-  "team",
-  "connect",
-  "office",
-]);
+function isVerifiedHrLocal(normalizedLocal: string): boolean {
+  if (HR_WORD_REGEX.test(normalizedLocal)) return true;
+  return HR_SUBSTRING_TOKENS.some(
+    (tok) => normalizedLocal === tok || normalizedLocal.includes(tok)
+  );
+}
 
 export function cleanRawEmail(raw: string): string | null {
   const em = raw.trim().toLowerCase().replace(/[.,;:)>]+$/, "");
@@ -191,8 +169,9 @@ export function cleanRawEmail(raw: string): string | null {
 }
 
 /**
- * Strictly classifies whether an email is viable for intern/fresher outreach,
- * rejecting sales, customer support, generic info/contact, legal, and placeholder emails.
+ * Strictly classifies whether an email is a verified HR-specific address
+ * (hr, careers, talent, recruiting), rejecting personal, founder, sales,
+ * customer support, generic info/contact, legal, and placeholder emails.
  */
 export function classifyViableOutreachEmail(raw: string): ClassifiedEmail | null {
   const em = cleanRawEmail(raw);
@@ -217,21 +196,8 @@ export function classifyViableOutreachEmail(raw: string): ClassifiedEmail | null
     }
   }
 
-  if (HIRING_TOKENS.some((tok) => normalizedLocal === tok || normalizedLocal.includes(tok))) {
+  if (isVerifiedHrLocal(normalizedLocal)) {
     return { email: em, category: "hiring_hr", priority: 1 };
-  }
-
-  if (LEADER_TOKENS.some((tok) => normalizedLocal === tok || normalizedLocal.startsWith(`${tok}.`))) {
-    return { email: em, category: "founder_named", priority: 2 };
-  }
-
-  if (GENERAL_STARTUP_LOCALS.has(normalizedLocal)) {
-    return { email: em, category: "general_startup", priority: 3 };
-  }
-
-  // Personal / named employee or founder work email (e.g. arvind@, ishan.m@, s.kapoor@, akanksha.singh@)
-  if (/^[a-z]{1,20}(?:[._-][a-z]{1,20}){1,2}$|^[a-z]{2,20}$/.test(normalizedLocal)) {
-    return { email: em, category: "founder_named", priority: 2 };
   }
 
   return null;
