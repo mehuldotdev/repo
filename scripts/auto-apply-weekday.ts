@@ -214,11 +214,13 @@ async function main() {
             tailoredResumeJson: tailored.tailoredResume as unknown as Prisma.InputJsonValue,
             coverSubject: isReferral ? tailored.referralSubject : tailored.coverSubject,
             coverBody: isReferral ? tailored.referralBody : tailored.coverBody,
-            status: "queued",
+            status: tailored.matchScore >= MIN_MATCH_SCORE ? "queued" : "skipped",
           },
           update: {},
         });
-        queuedNow += 1;
+        if (tailored.matchScore >= MIN_MATCH_SCORE) {
+          queuedNow += 1;
+        }
       }
     }
   }
@@ -236,7 +238,18 @@ async function main() {
     return;
   }
 
-  // 3. Send top queued matches (matchScore >= MIN_MATCH_SCORE)
+  // 3. Clean up any queued rows below MIN_MATCH_SCORE, then send top queued matches
+  const lowScoreSkipped = await prisma.outreachApplication.updateMany({
+    where: {
+      status: "queued",
+      matchScore: { lt: MIN_MATCH_SCORE },
+    },
+    data: { status: "skipped" },
+  });
+  if (lowScoreSkipped.count > 0) {
+    console.log(`Marked ${lowScoreSkipped.count} low-score (<${MIN_MATCH_SCORE}) queued row(s) as skipped.`);
+  }
+
   const readyToSend = await prisma.outreachApplication.findMany({
     where: {
       status: "queued",
@@ -249,8 +262,16 @@ async function main() {
   let sentCount = 0;
   for (const app of readyToSend) {
     if (remaining <= 0) break;
-    if (!isStrictSoftwareInternRole(app.roleTitle, app.companyName)) continue;
-    if (!classifyViableOutreachEmail(app.targetEmail)) continue;
+    if (
+      !isStrictSoftwareInternRole(app.roleTitle, app.companyName) ||
+      !classifyViableOutreachEmail(app.targetEmail)
+    ) {
+      await prisma.outreachApplication.update({
+        where: { id: app.id },
+        data: { status: "skipped" },
+      });
+      continue;
+    }
 
     if (DRY_RUN) {
       console.log(`[DRY RUN] Would send to ${app.targetEmail} (${app.emailCategory}) | ${app.companyName} - ${app.roleTitle} (${app.matchScore}%)`);
