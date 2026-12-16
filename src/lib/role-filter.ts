@@ -20,8 +20,11 @@ const AGGREGATOR_OR_FOREIGN_NOISE_RE =
 const INTERN_LEVEL_RE =
   /\b(intern|internship|interns|trainee|apprentice|apprenticeship|co\s*op|wintern)\b/i;
 
-const SENIOR_OR_EXPERIENCED_RE =
-  /\b(senior|sr|staff|principal|lead|manager|director|vp|avp|head\s+of|architect|executive|specialist|consultant|officer|associate\s+software|engineer\s*(?:ii|iii|iv|2|3|4)|sde\s*(?:ii|iii|2|3)|l[123]|level\s*[234])\b/i;
+const STRICT_SENIOR_RE =
+  /\b(senior|sr|staff|principal|lead|manager|director|vp|avp|head\s+of|architect|engineer\s*(?:ii|iii|iv|2|3|4)|sde\s*(?:ii|iii|2|3)|l[23]|level\s*[234])\b/i;
+
+const EXPERIENCED_TITLE_RE =
+  /\b(executive|specialist|consultant|officer|associate\s+software|l1)\b/i;
 
 const NON_SOFTWARE_DOMAIN_RE =
   /\b(sales|b2b\s+sales|business\s+development|bde|bda|telecaller|telecalling|inside\s+sales|lead\s+engagement|lead\s+generation|marketing|social\s+media|seo|sem|growth\s+marketing|digital\s+marketing|affiliate|campus\s+ambassador|brand|public\s+relations|partnerships|account\s+executive|customer\s+success|customer\s+support|service\s+desk|tech\s+support|technical\s+support|it\s+support|helpdesk|content\s+writ\w*|content\s+creat\w*|content\s+develop\w*|copywrit\w*|video\s+edit\w*|video\s+creat\w*|ai\s+video|filmmak\w*|graphic\s+design\w*|fashion|packaging|illustrator|animator|creative\s+content|mechanical|automobile|automotive|civil|structural|structures|electrical|electronics|vlsi|embedded|bms|battery|pcb|hardware|power\s+greenfield|greenfield|modernization|chemical|biotech\w*|pharma\w*|medical|clinical|cad|autocad|solidworks|hvac|manufacturing|supply\s+chain|logistics|procurement|finance|accounting|audit|tax|legal|law|hr|human\s+resources|recruit\w*|talent\s+acquisition|teacher|tutor|instructor|educator|real\s+estate|hospitality|credit\s+risk|non\s+voice|voice\s+process|bpo|data\s+entry|back\s+office|backend\s+ops|data\s+collection|lens\s+creator|gtm\s+engineer\w*)\b/i;
@@ -52,8 +55,10 @@ function isSoftwareRoleCore(
     .replace(/\s+/g, " ")
     .trim();
 
-  if (SENIOR_OR_EXPERIENCED_RE.test(normalized)) return false;
-  if (requireInternLevel && !INTERN_LEVEL_RE.test(normalized)) return false;
+  if (STRICT_SENIOR_RE.test(normalized)) return false;
+  const hasInternToken = INTERN_LEVEL_RE.test(normalized);
+  if (requireInternLevel && !hasInternToken) return false;
+  if (!hasInternToken && EXPERIENCED_TITLE_RE.test(normalized)) return false;
   if (NON_SOFTWARE_DOMAIN_RE.test(normalized)) return false;
 
   if (PURE_DESIGN_RE.test(normalized) && !CORE_DEV_FOR_DESIGN_RE.test(normalized)) {

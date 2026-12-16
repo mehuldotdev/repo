@@ -21,7 +21,7 @@ import {
   resolveAndSaveStartupWebsite,
 } from "../src/lib/website-resolver";
 
-const DAILY_CAP = Math.min(Number(process.env.OUTREACH_DAILY_CAP ?? "15") || 15, 30);
+const DAILY_CAP = Math.min(Number(process.env.OUTREACH_DAILY_CAP ?? "20") || 20, 30);
 const MIN_MATCH_SCORE = Number(process.env.OUTREACH_MIN_SCORE ?? "70") || 70;
 const MAX_JOB_AGE_HOURS = Number(process.env.OUTREACH_MAX_AGE_HOURS ?? "24") || 24;
 const DRY_RUN = process.env.OUTREACH_DRY_RUN === "true";
@@ -77,6 +77,9 @@ async function main() {
         { postedDate: { gte: freshnessCutoff } },
         { postedDate: null, discoveredAt: { gte: freshnessCutoff } },
       ],
+      startup: {
+        operatingStatus: { notIn: ["closed", "inactive", "defunct"] },
+      },
     },
     include: {
       startup: {
@@ -85,6 +88,7 @@ async function main() {
           name: true,
           location: true,
           website: true,
+          careersUrl: true,
           industry: true,
           description: true,
           lastEnrichStatus: true,
@@ -160,7 +164,7 @@ async function main() {
     const scannedBatch = await Promise.all(
       batch.map(async (op) => ({
         op,
-        targets: await discoverDeepOutreachTargets(op.startup.website),
+        targets: await discoverDeepOutreachTargets(op.startup.website, op.startup.careersUrl),
       }))
     );
     for (const { op, targets } of scannedBatch) {

@@ -170,7 +170,8 @@ async function fetchGithubOrgEmployeeEmails(
  * 2) A specific company employee/engineer/founder email (`employeeTarget`) for a referral ask.
  */
 export async function discoverDeepOutreachTargets(
-  website: string | null
+  website: string | null,
+  careersUrl?: string | null
 ): Promise<DeepOutreachTargets> {
   if (!website) return { firmTarget: null, employeeTarget: null };
   let root: string;
@@ -200,6 +201,16 @@ export async function discoverDeepOutreachTargets(
   ];
   const rawFound = new Map<string, string>();
   const extraUrls = new Set<string>();
+  if (careersUrl) {
+    try {
+      const parsedCareers = new URL(careersUrl);
+      if (parsedCareers.hostname === host || parsedCareers.hostname.endsWith(`.${host}`)) {
+        extraUrls.add(parsedCareers.href);
+      }
+    } catch {
+      // ignore invalid careersUrl
+    }
+  }
   let githubOrg: string | null = null;
 
   // Fetch seed pages in batches of 5 for speed

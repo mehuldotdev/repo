@@ -14,9 +14,9 @@ on:
   workflow_dispatch:
     inputs:
       daily_cap:
-        description: "Max emails to send per day (1-25)"
+        description: "Max emails to send per day (1-30)"
         required: false
-        default: "15"
+        default: "20"
       dry_run:
         description: "Set true to test matching without sending emails"
         required: false
@@ -66,7 +66,7 @@ jobs:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          OUTREACH_DAILY_CAP: ${{ inputs.daily_cap || '15' }}
+          OUTREACH_DAILY_CAP: ${{ inputs.daily_cap || '20' }}
           OUTREACH_DRY_RUN: ${{ inputs.dry_run || 'false' }}
           FORCE_SEND_NOW: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
         run: npx --yes tsx scripts/auto-apply-weekday.ts
