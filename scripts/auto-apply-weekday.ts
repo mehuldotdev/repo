@@ -21,7 +21,7 @@ import {
   resolveAndSaveStartupWebsite,
 } from "../src/lib/website-resolver";
 
-const DAILY_CAP = Math.min(Number(process.env.OUTREACH_DAILY_CAP ?? "15") || 15, 25);
+const DAILY_CAP = Math.min(Number(process.env.OUTREACH_DAILY_CAP ?? "15") || 15, 30);
 const MIN_MATCH_SCORE = Number(process.env.OUTREACH_MIN_SCORE ?? "70") || 70;
 const MAX_JOB_AGE_HOURS = Number(process.env.OUTREACH_MAX_AGE_HOURS ?? "24") || 24;
 const DRY_RUN = process.env.OUTREACH_DRY_RUN === "true";
@@ -106,7 +106,10 @@ async function main() {
   const seenPicked = new Set<string>();
   const isCandidateEligible = (op: (typeof openings)[number]) => {
     if (seenPicked.has(op.startupId)) return false;
-    if (seenStartupType.has(`${op.startupId}::firm_application`)) {
+    if (
+      seenStartupType.has(`${op.startupId}::firm_application`) &&
+      seenStartupType.has(`${op.startupId}::employee_referral`)
+    ) {
       return false;
     }
     if (
