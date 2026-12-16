@@ -23,6 +23,7 @@ import {
 
 const DAILY_CAP = Math.min(Number(process.env.OUTREACH_DAILY_CAP ?? "15") || 15, 25);
 const MIN_MATCH_SCORE = Number(process.env.OUTREACH_MIN_SCORE ?? "70") || 70;
+const MAX_JOB_AGE_HOURS = Number(process.env.OUTREACH_MAX_AGE_HOURS ?? "12") || 12;
 const DRY_RUN = process.env.OUTREACH_DRY_RUN === "true";
 
 const IST_OFFSET_MS = 330 * 60 * 1000;
@@ -64,13 +65,18 @@ async function main() {
   }
   console.log(`Loaded MasterProfile for ${profile.fullName} (${profile.email}). Querying openings...`);
 
-  // 1. Discover & tailor strict software/AI/ML/data/full-stack intern opportunities into queue
+  // 1. Discover & tailor fresh (<= MAX_JOB_AGE_HOURS) software/AI/ML/data/full-stack opportunities into queue
+  const freshnessCutoff = new Date(Date.now() - MAX_JOB_AGE_HOURS * 60 * 60 * 1000);
   const openings = await prisma.jobOpening.findMany({
     where: {
       classification: "verified_active",
       roleType: {
         in: [...OUTREACH_ELIGIBLE_ROLE_TYPES],
       },
+      OR: [
+        { postedDate: { gte: freshnessCutoff } },
+        { postedDate: null, discoveredAt: { gte: freshnessCutoff } },
+      ],
     },
     include: {
       startup: {
