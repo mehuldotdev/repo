@@ -12,6 +12,7 @@ async function main() {
     "unstop_jobs",
     "gullyhire",
     "wellfound",
+    "careerlift",
     "devsunite",
     "fundingwatcher",
     "mantis",

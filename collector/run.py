@@ -27,6 +27,7 @@ from sources import (
     collect_vc_portfolios,
 )
 from sources_directories import (
+    collect_careerlift,
     collect_delhi_ncr_startup_map,
     collect_delhi_startup_map,
     collect_delhi_tech_map_vercel,
@@ -69,6 +70,7 @@ ALL_SOURCES = [
     "unstop_jobs",
     "gullyhire",
     "wellfound",
+    "careerlift",
 ]
 
 
@@ -359,6 +361,11 @@ def main() -> None:
             if "wellfound" in sources:
                 raw_records.extend(
                     collect_wellfound(client, cities, args.query, logs, source_metrics)
+                )
+
+            if "careerlift" in sources:
+                raw_records.extend(
+                    collect_careerlift(client, cities, args.query, logs, source_metrics)
                 )
 
             probe_restricted_sources(client, logs, source_metrics)

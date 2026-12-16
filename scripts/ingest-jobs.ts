@@ -9,6 +9,7 @@ export const LIVE_JOB_SOURCES = [
   "unstop_jobs",
   "gullyhire",
   "wellfound",
+  "careerlift",
 ];
 
 export async function runLiveJobsSync() {

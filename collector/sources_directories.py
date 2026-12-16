@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import csv
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import io
 import json
 import re
@@ -2089,4 +2089,158 @@ def collect_wellfound(
         f"[wellfound] extracted {len(seen_job_ids)} NCR tech roles -> {len(records_by_norm)} startups"
     )
     metrics["wellfound"] = stat
+    return list(records_by_norm.values())
+
+
+def collect_careerlift(
+    client: httpx.Client,
+    cities: List[str],
+    query: str,
+    logs: List[str],
+    metrics: Dict[str, Any],
+) -> List[StartupRecord]:
+    """Collect recent Delhi NCR & Remote tech internships/roles from carrerlift.in."""
+    base_url = "https://www.carrerlift.in"
+    stat: Dict[str, Any] = {
+        "source": "careerlift",
+        "url": f"{base_url}/jobs",
+        "status": "ok",
+        "discovered": 0,
+        "extracted": 0,
+        "failed": 0,
+    }
+    tech_include_re = re.compile(
+        r"\b(software|backend|back-end|frontend|front-end|full\s*stack|fullstack|sde|swe|developer|engineer|engineering|ai|ml|machine\s*learning|data\s*science|data\s*analyst|data\s*engineer|analytics|devops|sre|cloud|cyber|react|node|python|java|golang|rust|ios|android|flutter|qa|testing|automation|web\s*dev|tech|research)\b",
+        re.IGNORECASE,
+    )
+    non_software_re = re.compile(
+        r"\b(civil|mechanical|electrical|chemical|video\s*edit\w*|content\s*creat\w*|content\s*writ\w*|customer\s*success|sales|marketing|hr|human\s*resources|legal|accounting|fashion|interior|graphic\s*design|project\s*coordinator)\b",
+        re.IGNORECASE,
+    )
+    days_ago_re = re.compile(r"\b(\d+)\s*d\s+ago\b", re.IGNORECASE)
+
+    q_phrases = [clean_text(p).lower() for p in query.split(",") if clean_text(p)] if query.strip() else []
+    records_by_norm: Dict[str, StartupRecord] = {}
+    seen_urls: set[str] = set()
+    now_date = datetime.now(timezone.utc).date()
+    today_iso = now_date.isoformat()
+    yesterday_iso = (now_date - timedelta(days=1)).isoformat()
+    default_city = "Delhi" if (not cities or "Delhi" in cities) else cities[0]
+
+    for page_num in range(1, 5):
+        page_url = f"{base_url}/jobs" if page_num == 1 else f"{base_url}/jobs?page={page_num}"
+        try:
+            resp = client.get(page_url, timeout=15.0, follow_redirects=True)
+            if resp.status_code != 200:
+                stat["failed"] += 1
+                continue
+            soup = BeautifulSoup(resp.text, "lxml")
+
+            for a in soup.find_all("a", href=True):
+                raw_href = (a["href"] or "").strip()
+                if not raw_href.startswith("/jobs/"):
+                    continue
+                job_url = urljoin(base_url, raw_href)
+                if job_url in seen_urls:
+                    continue
+
+                card = a.find_parent("div")
+                for _ in range(3):
+                    if card and card.parent and len(card.parent.find_all("a", href=True)) <= 2:
+                        card = card.parent
+                card_text = clean_text(card.get_text(" | ", strip=True)) if card else ""
+                title = clean_text(a.get_text(" ", strip=True))
+                company_el = card.find("p") if card else None
+                company = clean_text(company_el.get_text(" ", strip=True)) if company_el else ""
+                if not title or not company:
+                    continue
+
+                if non_software_re.search(title):
+                    continue
+                if not tech_include_re.search(title):
+                    continue
+
+                if q_phrases:
+                    blob = f"{title} {company} {card_text}".lower()
+                    if not any(all(tok in blob for tok in ph.split()) for ph in q_phrases):
+                        continue
+
+                loc_blob = f"{card_text} {raw_href}".lower()
+                detected_city = detect_ncr_city(loc_blob)
+                is_remote = "remote" in loc_blob
+                if not detected_city and not (is_remote and ("intern" in title.lower() or "trainee" in title.lower())):
+                    continue
+                city = detected_city or default_city
+                if cities and city not in cities:
+                    continue
+
+                seen_urls.add(job_url)
+                stat["discovered"] += 1
+                norm = normalize_company_name(company)
+                if not norm:
+                    continue
+
+                lower_card = card_text.lower()
+                if "today" in lower_card:
+                    posted_date = today_iso
+                elif "yesterday" in lower_card:
+                    posted_date = yesterday_iso
+                else:
+                    m_days = days_ago_re.search(lower_card)
+                    if m_days:
+                        posted_date = (now_date - timedelta(days=int(m_days.group(1)))).isoformat()
+                    else:
+                        posted_date = today_iso
+
+                lower_t = title.lower()
+                if any(k in lower_t for k in ("backend", "back-end", "node", "django", "golang", "fastapi")):
+                    role_type = "backend"
+                elif any(k in lower_t for k in ("full stack", "fullstack", "full-stack")):
+                    role_type = "fullstack"
+                elif any(k in lower_t for k in ("frontend", "front-end", "react", "next.js", "flutter", "android", "ios")):
+                    role_type = "frontend"
+                elif any(k in lower_t for k in ("ai", "ml", "machine learning", "data", "analytics")):
+                    role_type = "ai_ml"
+                elif "intern" in lower_t or "trainee" in lower_t:
+                    role_type = "internship"
+                else:
+                    role_type = "fresher"
+
+                industry = "AI & SaaS" if role_type == "ai_ml" else (detect_industry(title) or "Software & Tech")
+                job = JobRecord(
+                    title=title,
+                    roleType=role_type,
+                    sourceUrl=page_url,
+                    classification="verified_active",
+                    location=city,
+                    url=job_url,
+                    postedDate=posted_date,
+                )
+
+                if norm in records_by_norm:
+                    rec = records_by_norm[norm]
+                    if not any(j.url == job.url for j in rec.openings):
+                        rec.openings.append(job)
+                else:
+                    rec = StartupRecord(
+                        name=company,
+                        location=city,
+                        industry=industry,
+                        description=f"CareerLift listing: {card_text[:180]}",
+                        careersUrl=job_url,
+                        operatingStatus="verified_active",
+                        openings=[job],
+                        sourceUrls=[page_url, job_url],
+                    )
+                    rec.set_field_source("location", page_url, "third_party")
+                    records_by_norm[norm] = rec
+        except Exception as exc:
+            stat["failed"] += 1
+            logs.append(f"[careerlift:{page_url}] error: {exc}")
+
+    stat["extracted"] = len(records_by_norm)
+    logs.append(
+        f"[careerlift] extracted {len(seen_urls)} NCR/Remote tech roles -> {len(records_by_norm)} companies"
+    )
+    metrics["careerlift"] = stat
     return list(records_by_norm.values())

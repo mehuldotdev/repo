@@ -6,6 +6,8 @@ const NOISE_HOST_SUFFIXES = [
   "unstop.com",
   "devsunite.com",
   "gullyhire.in",
+  "carrerlift.in",
+  "careerlift.in",
   "wellfound.com",
   "angel.co",
   "useastra.in",

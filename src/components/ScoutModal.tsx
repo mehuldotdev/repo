@@ -39,6 +39,7 @@ export function ScoutModal({
     "unstop_jobs",
     "gullyhire",
     "wellfound",
+    "careerlift",
   ]);
   const [query, setQuery] = useState("");
   const [sinceDate, setSinceDate] = useState("2026-06-01");

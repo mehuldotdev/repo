@@ -58,6 +58,7 @@ function formatSourceLabel(url: string | null, sourceUrl?: string | null): strin
     return "GullyHire";
   }
   if (host.includes("gullyhire")) return "GullyHire";
+  if (host.includes("carrerlift")) return "CareerLift";
   if (host.includes("wellfound")) return "Wellfound";
   if (host.includes("linkedin")) return "LinkedIn";
   if (host.includes("devsunite")) return "DevsUnite";
@@ -570,6 +571,7 @@ export function ScoutWorkspace() {
                   <option value="astra">Astra</option>
                   <option value="gullyhire">GullyHire</option>
                   <option value="wellfound">Wellfound</option>
+                  <option value="careerlift">CareerLift</option>
                 </select>
               </div>
 
