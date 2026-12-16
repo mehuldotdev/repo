@@ -23,7 +23,7 @@ import {
 
 const DAILY_CAP = Math.min(Number(process.env.OUTREACH_DAILY_CAP ?? "15") || 15, 25);
 const MIN_MATCH_SCORE = Number(process.env.OUTREACH_MIN_SCORE ?? "70") || 70;
-const MAX_JOB_AGE_HOURS = Number(process.env.OUTREACH_MAX_AGE_HOURS ?? "12") || 12;
+const MAX_JOB_AGE_HOURS = Number(process.env.OUTREACH_MAX_AGE_HOURS ?? "24") || 24;
 const DRY_RUN = process.env.OUTREACH_DRY_RUN === "true";
 
 const IST_OFFSET_MS = 330 * 60 * 1000;
