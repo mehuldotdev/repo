@@ -138,22 +138,37 @@ const BAD_EXTS = [
   ".woff2",
 ];
 
-const HR_WORD_REGEX = /(?:^|[._-])hr(?:$|[._-])/;
-
-const HR_SUBSTRING_TOKENS = [
+const VERIFIED_HR_SEGMENTS = new Set([
+  "hr",
+  "hrd",
+  "hrteam",
+  "humanresources",
   "career",
   "careers",
+  "hiring",
+  "job",
+  "jobs",
   "talent",
+  "talentacquisition",
+  "ta",
   "recruit",
+  "recruiter",
   "recruiting",
   "recruitment",
-];
+  "people",
+  "peopleops",
+  "intern",
+  "interns",
+  "internship",
+  "internships",
+  "campus",
+  "earlycareers",
+  "placements",
+]);
 
 function isVerifiedHrLocal(normalizedLocal: string): boolean {
-  if (HR_WORD_REGEX.test(normalizedLocal)) return true;
-  return HR_SUBSTRING_TOKENS.some(
-    (tok) => normalizedLocal === tok || normalizedLocal.includes(tok)
-  );
+  const segments = normalizedLocal.split(/[._-]+/).filter(Boolean);
+  return segments.some((seg) => VERIFIED_HR_SEGMENTS.has(seg));
 }
 
 export function cleanRawEmail(raw: string): string | null {
