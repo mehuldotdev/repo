@@ -116,3 +116,28 @@ export async function sendOutreachEmail(params: {
       : {}),
   });
 }
+
+/**
+ * Sends a digest notification to the configured GMAIL_USER inbox itself
+ * (e.g. listing portal-only jobs that had no public HR/employee email).
+ */
+export async function sendSelfDigestEmail(params: {
+  subject: string;
+  text: string;
+}): Promise<void> {
+  const user = process.env.GMAIL_USER?.trim();
+  const pass = process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, "").trim();
+  if (!user || !pass) return;
+
+  const transporter = nodemailer.createTransport({
+    service: "gmail",
+    auth: { user, pass },
+  });
+
+  await transporter.sendMail({
+    from: `"NCR Startup Scout" <${user}>`,
+    to: user,
+    subject: params.subject,
+    text: params.text,
+  });
+}

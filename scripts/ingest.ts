@@ -1,3 +1,4 @@
+import { ensureDbConnected } from "../src/lib/prisma";
 import { executeScoutRun } from "../src/lib/scout-runner";
 import { NCR_CITIES } from "../src/lib/types";
 
@@ -45,6 +46,8 @@ async function main() {
     enrich,
     forceRefresh,
   });
+
+  await ensureDbConnected();
 
   const result = await executeScoutRun({
     cities,

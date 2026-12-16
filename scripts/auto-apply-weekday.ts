@@ -3,6 +3,7 @@ import { classifyViableOutreachEmail } from "../src/lib/email-filter";
 import {
   renderTailoredResumePdf,
   sendOutreachEmail,
+  sendSelfDigestEmail,
 } from "../src/lib/gmail-sender";
 import {
   discoverDeepOutreachTargets,
@@ -138,6 +139,14 @@ async function main() {
   );
   const rawCandidates = [...strictInternCandidates, ...entryFallbackCandidates];
 
+  const manualApplyList: Array<{
+    companyName: string;
+    roleTitle: string;
+    applyUrl: string;
+    careersUrl: string;
+    reason: string;
+  }> = [];
+
   // Ensure startups without stored websites get resolved (bounded per run to avoid search throttling)
   let resolveAttempts = 0;
   const toScan: typeof rawCandidates = [];
@@ -154,6 +163,13 @@ async function main() {
       await new Promise((r) => setTimeout(r, 350));
       if (!op.startup.website) {
         await markStartupScanMiss(op.startup.id, "outreach_no_website");
+        manualApplyList.push({
+          companyName: op.startup.name,
+          roleTitle: op.title,
+          applyUrl: op.url ?? op.startup.careersUrl ?? "",
+          careersUrl: op.startup.careersUrl ?? "",
+          reason: "no_website",
+        });
         continue;
       }
     }
@@ -184,6 +200,13 @@ async function main() {
       );
       if (pairList.length === 0) {
         await markStartupScanMiss(op.startup.id, "outreach_no_email");
+        manualApplyList.push({
+          companyName: op.startup.name,
+          roleTitle: op.title,
+          applyUrl: op.url ?? op.startup.careersUrl ?? op.startup.website ?? "",
+          careersUrl: op.startup.careersUrl ?? op.startup.website ?? "",
+          reason: "no_public_email",
+        });
         continue;
       }
 
@@ -245,6 +268,32 @@ async function main() {
     }
   }
   console.log(`Discovered & queued ${queuedNow} new viable matches.`);
+
+  if (manualApplyList.length > 0) {
+    console.log(`--- Manual Careers-Page Apply List (${manualApplyList.length}) ---`);
+    const lines = manualApplyList.map(
+      (m, idx) =>
+        `${idx + 1}. ${m.companyName} — ${m.roleTitle} (${m.reason})\n   Apply: ${m.applyUrl || "N/A"}${m.careersUrl && m.careersUrl !== m.applyUrl ? `\n   Careers/Site: ${m.careersUrl}` : ""}`
+    );
+    console.log(lines.join("\n"));
+    if (!DRY_RUN) {
+      try {
+        await sendSelfDigestEmail({
+          subject: `[NCR Scout] ${manualApplyList.length} Portal/Careers-Page Jobs to Apply Manually`,
+          text: [
+            `Hi ${profile.fullName},`,
+            ``,
+            `These fresh jobs had no public HR or employee email after scraping — apply directly via their careers/job links:`,
+            ``,
+            ...lines,
+          ].join("\n"),
+        });
+        console.log(`Sent manual-apply digest (${manualApplyList.length} jobs) to ${profile.email}.`);
+      } catch (err) {
+        console.error("Failed sending manual-apply digest:", err);
+      }
+    }
+  }
 
   // 2. Check remaining daily send quota (anchored to IST midnight)
   const sentToday = await prisma.outreachApplication.count({
