@@ -1,3 +1,4 @@
+import { ensureDbConnected } from "../src/lib/prisma";
 import { executeScoutRun } from "../src/lib/scout-runner";
 import { NCR_CITIES } from "../src/lib/types";
 
@@ -22,6 +23,8 @@ export async function runLiveJobsSync() {
     sources: LIVE_JOB_SOURCES,
     query,
   });
+
+  await ensureDbConnected();
 
   const result = await executeScoutRun({
     cities,

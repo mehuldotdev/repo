@@ -8,7 +8,7 @@ import {
   discoverDeepOutreachTargets,
   scoreAndTailorJob,
 } from "../src/lib/outreach-engine";
-import { prisma } from "../src/lib/prisma";
+import { ensureDbConnected, prisma } from "../src/lib/prisma";
 import type { TailoredResumeData } from "../src/lib/resume-pdf";
 import {
   isEntryLevelOrInternSoftwareRole,
@@ -55,6 +55,8 @@ async function main() {
     console.log(`Outside IST daytime window (current IST hour=${ist.hour}; allowed 08-20). Skipping.`);
     return;
   }
+
+  await ensureDbConnected();
 
   const profile = await prisma.masterProfile.findUnique({
     where: { id: "default" },
