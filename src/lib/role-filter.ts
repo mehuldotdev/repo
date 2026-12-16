@@ -38,9 +38,10 @@ const SOFTWARE_DOMAIN_TOKEN_RE =
 const SOFTWARE_SPECIFIC_QA_RE =
   /\b(software|web|app|application|api|automation|sdet|playwright|selenium|cypress)\b/i;
 
-export function isStrictSoftwareInternRole(
+function isSoftwareRoleCore(
   rawTitle: string,
-  companyName?: string | null
+  companyName: string | null | undefined,
+  requireInternLevel: boolean
 ): boolean {
   const trimmed = rawTitle.trim();
   if (trimmed.length < 4) return false;
@@ -52,7 +53,7 @@ export function isStrictSoftwareInternRole(
     .trim();
 
   if (SENIOR_OR_EXPERIENCED_RE.test(normalized)) return false;
-  if (!INTERN_LEVEL_RE.test(normalized)) return false;
+  if (requireInternLevel && !INTERN_LEVEL_RE.test(normalized)) return false;
   if (NON_SOFTWARE_DOMAIN_RE.test(normalized)) return false;
 
   if (PURE_DESIGN_RE.test(normalized) && !CORE_DEV_FOR_DESIGN_RE.test(normalized)) {
@@ -70,4 +71,22 @@ export function isStrictSoftwareInternRole(
   }
 
   return SOFTWARE_DOMAIN_TOKEN_RE.test(normalized);
+}
+
+export function isStrictSoftwareInternRole(
+  rawTitle: string,
+  companyName?: string | null
+): boolean {
+  return isSoftwareRoleCore(rawTitle, companyName, true);
+}
+
+/**
+ * Matches non-senior software/AI/ML/full-stack/DevOps/QA roles (both intern
+ * and entry-level) when strict intern-only postings are exhausted.
+ */
+export function isEntryLevelOrInternSoftwareRole(
+  rawTitle: string,
+  companyName?: string | null
+): boolean {
+  return isSoftwareRoleCore(rawTitle, companyName, false);
 }

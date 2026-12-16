@@ -11,6 +11,7 @@ import {
 import { prisma } from "../src/lib/prisma";
 import type { TailoredResumeData } from "../src/lib/resume-pdf";
 import {
+  isEntryLevelOrInternSoftwareRole,
   isStrictSoftwareInternRole,
   OUTREACH_ELIGIBLE_ROLE_TYPES,
 } from "../src/lib/role-filter";
@@ -86,7 +87,7 @@ async function main() {
       },
     },
     orderBy: [{ postedDate: { sort: "desc", nulls: "last" } }, { discoveredAt: "desc" }],
-    take: 600,
+    take: 2000,
   });
 
   const existingApps = await prisma.outreachApplication.findMany({
@@ -97,13 +98,9 @@ async function main() {
 
   let queuedNow = 0;
   const seenPicked = new Set<string>();
-  const rawCandidates = openings.filter((op) => {
-    if (!isStrictSoftwareInternRole(op.title, op.startup.name)) return false;
+  const isCandidateEligible = (op: (typeof openings)[number]) => {
     if (seenPicked.has(op.startupId)) return false;
-    if (
-      seenStartupType.has(`${op.startupId}::firm_application`) &&
-      seenStartupType.has(`${op.startupId}::employee_referral`)
-    ) {
+    if (seenStartupType.has(`${op.startupId}::firm_application`)) {
       return false;
     }
     if (
@@ -116,7 +113,15 @@ async function main() {
     }
     seenPicked.add(op.startupId);
     return true;
-  });
+  };
+
+  const strictInternCandidates = openings.filter(
+    (op) => isStrictSoftwareInternRole(op.title, op.startup.name) && isCandidateEligible(op)
+  );
+  const entryFallbackCandidates = openings.filter(
+    (op) => isEntryLevelOrInternSoftwareRole(op.title, op.startup.name) && isCandidateEligible(op)
+  );
+  const rawCandidates = [...strictInternCandidates, ...entryFallbackCandidates];
 
   // Ensure startups without stored websites get resolved (bounded per run to avoid search throttling)
   let resolveAttempts = 0;
@@ -263,7 +268,7 @@ async function main() {
   for (const app of readyToSend) {
     if (remaining <= 0) break;
     if (
-      !isStrictSoftwareInternRole(app.roleTitle, app.companyName) ||
+      !isEntryLevelOrInternSoftwareRole(app.roleTitle, app.companyName) ||
       !classifyViableOutreachEmail(app.targetEmail)
     ) {
       await prisma.outreachApplication.update({
@@ -330,7 +335,7 @@ async function main() {
     let followUpsSent = 0;
     for (const app of dueFollowUps) {
       if (followUpsSent >= 4 || remaining <= 0) break;
-      if (!isStrictSoftwareInternRole(app.roleTitle, app.companyName)) continue;
+      if (!isEntryLevelOrInternSoftwareRole(app.roleTitle, app.companyName)) continue;
       if (!classifyViableOutreachEmail(app.targetEmail)) continue;
       const followSubject = `Re: ${app.coverSubject}`;
       const followBody = [
