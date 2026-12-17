@@ -267,27 +267,59 @@ export async function discoverDeepOutreachTargets(
   }
   await Promise.all(extraTasks);
 
-  const viable = pickBestViableEmails(Array.from(rawFound.keys())).filter((v) =>
-    isCompanyDomainMatch(v.email, host)
-  );
-
-  let firmTarget: DeepOutreachTargets["firmTarget"] = null;
-  let employeeTarget: DeepOutreachTargets["employeeTarget"] = null;
-
-  for (const candidate of viable) {
-    if (!(await hasValidMxRecord(candidate.email))) continue;
-    const src = rawFound.get(candidate.email) ?? root;
-
-    if (!firmTarget && (candidate.category === "hiring_hr" || candidate.category === "general_startup")) {
-      firmTarget = { classified: candidate, sourceUrl: src };
-      continue;
+  const resolveTargetsFromFound = async () => {
+    const viable = pickBestViableEmails(Array.from(rawFound.keys())).filter((v) =>
+      isCompanyDomainMatch(v.email, host)
+    );
+    let fTarget: DeepOutreachTargets["firmTarget"] = null;
+    let eTarget: DeepOutreachTargets["employeeTarget"] = null;
+    for (const candidate of viable) {
+      if (!(await hasValidMxRecord(candidate.email))) continue;
+      const src = rawFound.get(candidate.email) ?? root;
+      if (!fTarget && (candidate.category === "hiring_hr" || candidate.category === "general_startup")) {
+        fTarget = { classified: candidate, sourceUrl: src };
+        continue;
+      }
+      if (!eTarget && candidate.category === "founder_named") {
+        eTarget = { classified: candidate, sourceUrl: src };
+        continue;
+      }
+      if (fTarget && eTarget) break;
     }
-    if (!employeeTarget && candidate.category === "founder_named") {
-      employeeTarget = { classified: candidate, sourceUrl: src };
-      continue;
+    return { firmTarget: fTarget, employeeTarget: eTarget };
+  };
+
+  let result = await resolveTargetsFromFound();
+  if (!result.firmTarget) {
+    const cleanHost = host.toLowerCase().replace(/^www\./, "");
+    try {
+      const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(`"@${cleanHost}" (hr OR careers OR talent OR recruiting OR jobs)`)}`;
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 5000);
+      const ddgRes = await fetch(ddgUrl, {
+        signal: ctrl.signal,
+        headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36" },
+      });
+      clearTimeout(t);
+      if (ddgRes.ok) {
+        const ddgHtml = await ddgRes.text();
+        let added = false;
+        for (const em of ddgHtml.match(EMAIL_REGEX) ?? []) {
+          const low = em.toLowerCase();
+          if (isCompanyDomainMatch(low, host) && !rawFound.has(low)) {
+            rawFound.set(low, ddgUrl);
+            added = true;
+          }
+        }
+        if (added) {
+          result = await resolveTargetsFromFound();
+        }
+      }
+    } catch {
+      // ignore search timeout/network errors
     }
-    if (firmTarget && employeeTarget) break;
   }
+  const { firmTarget, employeeTarget } = result;
 
   return { firmTarget, employeeTarget };
 }
