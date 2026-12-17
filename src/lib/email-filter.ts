@@ -45,6 +45,7 @@ const REJECT_LOCAL_SUBSTRINGS = [
   "ethics",
   "privacy",
   "dpo",
+  "dprequest",
   "billing",
   "refund",
   "noreply",
