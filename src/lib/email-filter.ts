@@ -167,18 +167,6 @@ const VERIFIED_HR_SEGMENTS = new Set([
   "placements",
 ]);
 
-const LEADER_TOKENS = [
-  "founder",
-  "founders",
-  "ceo",
-  "cto",
-  "coo",
-  "engineering",
-  "eng",
-  "tech",
-  "dev",
-];
-
 function isVerifiedHrLocal(normalizedLocal: string): boolean {
   const segments = normalizedLocal.split(/[._+-]+/).filter(Boolean);
   return segments.some((seg) => VERIFIED_HR_SEGMENTS.has(seg));
@@ -226,15 +214,6 @@ export function classifyViableOutreachEmail(raw: string): ClassifiedEmail | null
 
   if (isVerifiedHrLocal(normalizedLocal)) {
     return { email: em, category: "hiring_hr", priority: 1 };
-  }
-
-  if (LEADER_TOKENS.some((tok) => normalizedLocal === tok || normalizedLocal.startsWith(`${tok}.`))) {
-    return { email: em, category: "founder_named", priority: 2 };
-  }
-
-  // Named employee/founder email (e.g. ishan.m@, s.kapoor@, akanksha.singh@) as fallback when HR is unavailable
-  if (/^[a-z]{1,20}(?:[._-][a-z]{1,20}){1,2}$/.test(normalizedLocal)) {
-    return { email: em, category: "founder_named", priority: 2 };
   }
 
   return null;
