@@ -179,7 +179,7 @@ const LEADER_TOKENS = [
 ];
 
 function isVerifiedHrLocal(normalizedLocal: string): boolean {
-  const segments = normalizedLocal.split(/[._-]+/).filter(Boolean);
+  const segments = normalizedLocal.split(/[._+-]+/).filter(Boolean);
   return segments.some((seg) => VERIFIED_HR_SEGMENTS.has(seg));
 }
 
@@ -204,7 +204,7 @@ export function classifyViableOutreachEmail(raw: string): ClassifiedEmail | null
   const em = cleanRawEmail(raw);
   if (!em) return null;
   const [local] = em.split("@", 2);
-  const normalizedLocal = local.replace(/[^a-z0-9._-]/g, "");
+  const normalizedLocal = local.replace(/[^a-z0-9._+-]/g, "");
 
   if (REJECT_EXACT_LOCALS.has(normalizedLocal)) return null;
 
