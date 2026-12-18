@@ -92,6 +92,48 @@ function isCompanyDomainMatch(email: string, companyHost: string): boolean {
   return emailRoot === hostRoot;
 }
 
+function decodeCfEmails(html: string): string[] {
+  const decoded: string[] = [];
+  const re = /data-cfemail=["']([0-9a-fA-F]{6,})["']/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html)) !== null) {
+    const hex = m[1];
+    if (hex.length % 2 !== 0) continue;
+    const key = parseInt(hex.slice(0, 2), 16);
+    if (Number.isNaN(key)) continue;
+    let out = "";
+    for (let i = 2; i < hex.length; i += 2) {
+      const b = parseInt(hex.slice(i, i + 2), 16);
+      if (Number.isNaN(b)) {
+        out = "";
+        break;
+      }
+      out += String.fromCharCode(b ^ key);
+    }
+    if (out.includes("@")) decoded.push(out.toLowerCase());
+  }
+  return decoded;
+}
+
+function normalizeObfuscatedEmails(html: string): string {
+  return html
+    .replace(/\\u0040|&#64;|&#x40;/gi, "@")
+    .replace(/&#46;|&#x2e;/gi, ".")
+    .replace(/\s*(?:\[at\]|\(at\))\s*/gi, "@")
+    .replace(/\s*(?:\[dot\]|\(dot\))\s*/gi, ".");
+}
+
+function extractEmailsFromPage(page: { finalUrl: string; html: string }, rawFound: Map<string, string>) {
+  const matches = page.html.match(EMAIL_REGEX) ?? [];
+  for (const em of matches) {
+    const low = em.toLowerCase();
+    if (!rawFound.has(low)) rawFound.set(low, page.finalUrl);
+  }
+  for (const em of decodeCfEmails(page.html)) {
+    if (!rawFound.has(em)) rawFound.set(em, page.finalUrl);
+  }
+}
+
 async function fetchHtmlPage(url: string): Promise<{ finalUrl: string; html: string } | null> {
   try {
     const controller = new AbortController();
@@ -111,7 +153,7 @@ async function fetchHtmlPage(url: string): Promise<{ finalUrl: string; html: str
     const rawHtml = await res.text();
     return {
       finalUrl: res.url || url,
-      html: rawHtml.replace(/\\u0040|&#64;|&#x40;/gi, "@"),
+      html: normalizeObfuscatedEmails(rawHtml),
     };
   } catch {
     return null;
@@ -188,16 +230,21 @@ export async function discoverDeepOutreachTargets(
   const seedPaths = [
     "",
     "/careers",
+    "/career",
     "/jobs",
+    "/join-us",
+    "/join",
+    "/work-with-us",
+    "/hiring",
+    "/open-positions",
+    "/contact",
+    "/contact-us",
     "/team",
     "/about",
     "/about-us",
-    "/leadership",
     "/people",
     "/engineering",
-    "/contact",
     "/privacy",
-    "/privacy-policy",
   ];
   const rawFound = new Map<string, string>();
   const extraUrls = new Set<string>();
@@ -219,13 +266,7 @@ export async function discoverDeepOutreachTargets(
     const pages = await Promise.all(batch.map((p) => fetchHtmlPage(`${root}${p}`)));
     for (const page of pages) {
       if (!page) continue;
-      const matches = page.html.match(EMAIL_REGEX) ?? [];
-      for (const em of matches) {
-        const low = em.toLowerCase();
-        if (!rawFound.has(low)) {
-          rawFound.set(low, page.finalUrl);
-        }
-      }
+      extractEmailsFromPage(page, rawFound);
       if (!githubOrg) {
         const ghMatch = page.html.match(/https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9_-]+)/i);
         if (ghMatch?.[1] && !["orgs", "topics", "features", "marketplace"].includes(ghMatch[1].toLowerCase())) {
@@ -256,10 +297,7 @@ export async function discoverDeepOutreachTargets(
     .map(async (u) => {
       const page = await fetchHtmlPage(u);
       if (!page) return;
-      for (const em of page.html.match(EMAIL_REGEX) ?? []) {
-        const low = em.toLowerCase();
-        if (!rawFound.has(low)) rawFound.set(low, page.finalUrl);
-      }
+      extractEmailsFromPage(page, rawFound);
     });
 
   if (githubOrg) {
@@ -291,32 +329,19 @@ export async function discoverDeepOutreachTargets(
 
   let result = await resolveTargetsFromFound();
   if (!result.firmTarget) {
-    const cleanHost = host.toLowerCase().replace(/^www\./, "");
-    try {
-      const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(`"@${cleanHost}" (hr OR careers OR talent OR recruiting OR jobs)`)}`;
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 5000);
-      const ddgRes = await fetch(ddgUrl, {
-        signal: ctrl.signal,
-        headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36" },
-      });
-      clearTimeout(t);
-      if (ddgRes.ok) {
-        const ddgHtml = await ddgRes.text();
-        let added = false;
-        for (const em of ddgHtml.match(EMAIL_REGEX) ?? []) {
-          const low = em.toLowerCase();
-          if (isCompanyDomainMatch(low, host) && !rawFound.has(low)) {
-            rawFound.set(low, ddgUrl);
-            added = true;
-          }
-        }
-        if (added) {
-          result = await resolveTargetsFromFound();
-        }
-      }
-    } catch {
-      // ignore search timeout/network errors
+    // Check common careers/jobs subdomains directly (no CAPTCHA-gated search engines)
+    const rootDomain = host.toLowerCase().replace(/^www\./, "");
+    const subdomainUrls = [`https://careers.${rootDomain}/`, `https://jobs.${rootDomain}/`];
+    const subPages = await Promise.all(subdomainUrls.map((u) => fetchHtmlPage(u)));
+    let added = false;
+    for (const page of subPages) {
+      if (!page) continue;
+      const before = rawFound.size;
+      extractEmailsFromPage(page, rawFound);
+      if (rawFound.size > before) added = true;
+    }
+    if (added) {
+      result = await resolveTargetsFromFound();
     }
   }
   const { firmTarget, employeeTarget } = result;

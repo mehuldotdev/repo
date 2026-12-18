@@ -266,51 +266,27 @@ function buildProbeUrls(parsed: ReturnType<typeof cleanCompanyBase>): string[] {
     }
   }
   if (parsed.fullSlug && parsed.fullSlug.length >= 4 && parsed.fullSlug.length <= 24) {
-    urls.push(`https://${parsed.fullSlug}.com/`, `https://${parsed.fullSlug}.in/`);
+    urls.push(
+      `https://${parsed.fullSlug}.com/`,
+      `https://${parsed.fullSlug}.in/`,
+      `https://${parsed.fullSlug}.co/`,
+      `https://${parsed.fullSlug}.ai/`,
+      `https://${parsed.fullSlug}.io/`
+    );
   }
   if (parsed.coreSlug.length >= 4 && parsed.coreSlug.length <= 22 && parsed.coreSlug !== parsed.fullSlug) {
     urls.push(
       `https://${parsed.coreSlug}.com/`,
       `https://${parsed.coreSlug}.in/`,
-      `https://${parsed.coreSlug}.io/`
+      `https://${parsed.coreSlug}.co/`,
+      `https://${parsed.coreSlug}.ai/`,
+      `https://${parsed.coreSlug}.io/`,
+      `https://${parsed.coreSlug}.co.in/`,
+      `https://${parsed.coreSlug}.app/`,
+      `https://${parsed.coreSlug}.tech/`
     );
   }
-  return [...new Set(urls)].slice(0, 6);
-}
-
-async function searchDuckDuckGoLite(
-  companyName: string,
-  city: string
-): Promise<string[]> {
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6500);
-    const body = new URLSearchParams({
-      q: `"${companyName}" ${city || "India"} official website`,
-    });
-    const res = await fetch("https://lite.duckduckgo.com/lite/", {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        "User-Agent": "Mozilla/5.0",
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
-      body: body.toString(),
-    });
-    clearTimeout(timer);
-    if (!res.ok) return [];
-    const html = await res.text();
-    const links: string[] = [];
-    const re = /class=['"]result-link['"][^>]*href=['"](https?:\/\/[^'"]+)['"]|href=['"](https?:\/\/[^'"]+)['"][^>]*class=['"]result-link['"]/gi;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(html)) !== null && links.length < 8) {
-      const href = m[1] || m[2];
-      if (href) links.push(href);
-    }
-    return links;
-  } catch {
-    return [];
-  }
+  return [...new Set(urls)].slice(0, 12);
 }
 
 export async function resolveStartupWebsite(
@@ -320,34 +296,12 @@ export async function resolveStartupWebsite(
   const parsed = cleanCompanyBase(companyName);
   if (parsed.coreSlug.length < 3 && parsed.fullSlug.length < 3) return null;
 
-  // 1. Direct smart domain probes (zero search dependency)
+  // Direct smart domain probes in parallel (no CAPTCHA-gated search engines)
   const probeUrls = buildProbeUrls(parsed);
-  for (const url of probeUrls) {
-    const verified = await fetchAndVerifyHomepage(url, parsed, city);
-    if (verified) return verified;
-  }
-
-  // 2. Fallback to DuckDuckGo Lite search + strict homepage verification
-  const searchLinks = await searchDuckDuckGoLite(parsed.displayName, city);
-  const testedHosts = new Set<string>();
-  for (const rawHref of searchLinks) {
-    try {
-      const u = new URL(rawHref);
-      const host = u.hostname.toLowerCase();
-      if (testedHosts.has(host) || !domainMatchesCompany(host, parsed)) continue;
-      testedHosts.add(host);
-      const verified = await fetchAndVerifyHomepage(
-        `${u.protocol}//${u.hostname}/`,
-        parsed,
-        city
-      );
-      if (verified) return verified;
-    } catch {
-      continue;
-    }
-  }
-
-  return null;
+  const results = await Promise.all(
+    probeUrls.map((url) => fetchAndVerifyHomepage(url, parsed, city))
+  );
+  return results.find((u): u is string => Boolean(u)) ?? null;
 }
 
 export async function resolveAndSaveStartupWebsite(

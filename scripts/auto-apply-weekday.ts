@@ -24,7 +24,7 @@ import {
 
 const DAILY_CAP = Math.min(Number(process.env.OUTREACH_DAILY_CAP ?? "20") || 20, 30);
 const MIN_MATCH_SCORE = Number(process.env.OUTREACH_MIN_SCORE ?? "70") || 70;
-const MAX_JOB_AGE_HOURS = Number(process.env.OUTREACH_MAX_AGE_HOURS ?? "24") || 24;
+const MAX_JOB_AGE_HOURS = Number(process.env.OUTREACH_MAX_AGE_HOURS ?? "72") || 72;
 const DRY_RUN = process.env.OUTREACH_DRY_RUN === "true";
 
 const IST_OFFSET_MS = 330 * 60 * 1000;
@@ -151,16 +151,15 @@ async function main() {
   let resolveAttempts = 0;
   const toScan: typeof rawCandidates = [];
   for (const op of rawCandidates) {
-    if (toScan.length >= 36) break;
+    if (toScan.length >= 48) break;
     if (!op.startup.website) {
-      if (resolveAttempts >= 24) continue;
+      if (resolveAttempts >= 36) continue;
       resolveAttempts += 1;
       op.startup.website = await resolveAndSaveStartupWebsite(
         op.startup.id,
         op.startup.name,
         op.startup.location
       );
-      await new Promise((r) => setTimeout(r, 350));
       if (!op.startup.website) {
         await markStartupScanMiss(op.startup.id, "outreach_no_website");
         manualApplyList.push({
