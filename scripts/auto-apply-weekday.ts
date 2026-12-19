@@ -186,7 +186,7 @@ async function main() {
   }
   console.log(`Deep-scanning ${toScan.length} candidate startups (resolved ${resolveAttempts} missing-website lookups)...`);
 
-  for (let i = 0; i < toScan.length && queuedNow < 25; i += 4) {
+  for (let i = 0; i < toScan.length && queuedNow < 30; i += 4) {
     const batch = toScan.slice(i, i + 4);
     const scannedBatch = await Promise.all(
       batch.map(async (op) => ({
@@ -195,7 +195,7 @@ async function main() {
       }))
     );
     for (const { op, targets } of scannedBatch) {
-      if (queuedNow >= 25) continue;
+      if (queuedNow >= 30) continue;
       const pairList = [
         targets.firmTarget
           ? { type: "firm_application" as const, target: targets.firmTarget }

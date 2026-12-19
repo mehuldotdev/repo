@@ -322,7 +322,7 @@ export async function resolveAndSaveStartupWebsite(
   return site;
 }
 
-const SCAN_MISS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const SCAN_MISS_TTL_MS = 3 * 24 * 60 * 60 * 1000;
 
 export function isRecentlyScannedWithoutEmail(
   lastEnrichStatus?: string | null,
