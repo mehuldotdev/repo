@@ -25,6 +25,7 @@ import {
 const DAILY_CAP = Math.min(Number(process.env.OUTREACH_DAILY_CAP ?? "20") || 20, 30);
 const MIN_MATCH_SCORE = Number(process.env.OUTREACH_MIN_SCORE ?? "70") || 70;
 const MAX_JOB_AGE_HOURS = Number(process.env.OUTREACH_MAX_AGE_HOURS ?? "72") || 72;
+const BACKFILL_MAX_AGE_DAYS = Number(process.env.OUTREACH_BACKFILL_DAYS ?? "30") || 30;
 const DRY_RUN = process.env.OUTREACH_DRY_RUN === "true";
 
 const IST_OFFSET_MS = 330 * 60 * 1000;
@@ -68,8 +69,9 @@ async function main() {
   }
   console.log(`Loaded MasterProfile for ${profile.fullName} (${profile.email}). Querying openings...`);
 
-  // 1. Discover & tailor fresh (<= MAX_JOB_AGE_HOURS) software/AI/ML/data/full-stack opportunities into queue
+  // 1. Discover & tailor fresh (<= MAX_JOB_AGE_HOURS) first, then backfill from <= BACKFILL_MAX_AGE_DAYS
   const freshnessCutoff = new Date(Date.now() - MAX_JOB_AGE_HOURS * 60 * 60 * 1000);
+  const backfillCutoff = new Date(Date.now() - BACKFILL_MAX_AGE_DAYS * 24 * 60 * 60 * 1000);
   const openings = await prisma.jobOpening.findMany({
     where: {
       classification: "verified_active",
@@ -77,8 +79,8 @@ async function main() {
         in: [...OUTREACH_ELIGIBLE_ROLE_TYPES],
       },
       OR: [
-        { postedDate: { gte: freshnessCutoff } },
-        { postedDate: null, discoveredAt: { gte: freshnessCutoff } },
+        { postedDate: { gte: backfillCutoff } },
+        { postedDate: null, discoveredAt: { gte: backfillCutoff } },
       ],
       startup: {
         operatingStatus: { notIn: ["closed", "inactive", "defunct"] },
@@ -100,8 +102,11 @@ async function main() {
       },
     },
     orderBy: [{ postedDate: { sort: "desc", nulls: "last" } }, { discoveredAt: "desc" }],
-    take: 2000,
+    take: 2500,
   });
+
+  const isFreshOpening = (op: (typeof openings)[number]) =>
+    (op.postedDate ?? op.discoveredAt) >= freshnessCutoff;
 
   const existingApps = await prisma.outreachApplication.findMany({
     select: { startupId: true, outreachType: true, targetEmail: true },
@@ -113,10 +118,7 @@ async function main() {
   const seenPicked = new Set<string>();
   const isCandidateEligible = (op: (typeof openings)[number]) => {
     if (seenPicked.has(op.startupId)) return false;
-    if (
-      seenStartupType.has(`${op.startupId}::firm_application`) &&
-      seenStartupType.has(`${op.startupId}::employee_referral`)
-    ) {
+    if (seenStartupType.has(`${op.startupId}::firm_application`)) {
       return false;
     }
     if (
@@ -131,13 +133,19 @@ async function main() {
     return true;
   };
 
-  const strictInternCandidates = openings.filter(
-    (op) => isStrictSoftwareInternRole(op.title, op.startup.name) && isCandidateEligible(op)
+  const freshStrict = openings.filter(
+    (op) => isFreshOpening(op) && isStrictSoftwareInternRole(op.title, op.startup.name) && isCandidateEligible(op)
   );
-  const entryFallbackCandidates = openings.filter(
-    (op) => isEntryLevelOrInternSoftwareRole(op.title, op.startup.name) && isCandidateEligible(op)
+  const freshEntry = openings.filter(
+    (op) => isFreshOpening(op) && isEntryLevelOrInternSoftwareRole(op.title, op.startup.name) && isCandidateEligible(op)
   );
-  const rawCandidates = [...strictInternCandidates, ...entryFallbackCandidates];
+  const backfillWithSite = openings.filter(
+    (op) => !isFreshOpening(op) && Boolean(op.startup.website) && isEntryLevelOrInternSoftwareRole(op.title, op.startup.name) && isCandidateEligible(op)
+  );
+  const backfillOther = openings.filter(
+    (op) => !isFreshOpening(op) && !op.startup.website && isEntryLevelOrInternSoftwareRole(op.title, op.startup.name) && isCandidateEligible(op)
+  );
+  const rawCandidates = [...freshStrict, ...freshEntry, ...backfillWithSite, ...backfillOther];
 
   const manualApplyList: Array<{
     companyName: string;
@@ -151,7 +159,7 @@ async function main() {
   let resolveAttempts = 0;
   const toScan: typeof rawCandidates = [];
   for (const op of rawCandidates) {
-    if (toScan.length >= 48) break;
+    if (toScan.length >= 60) break;
     if (!op.startup.website) {
       if (resolveAttempts >= 36) continue;
       resolveAttempts += 1;
@@ -162,13 +170,15 @@ async function main() {
       );
       if (!op.startup.website) {
         await markStartupScanMiss(op.startup.id, "outreach_no_website");
-        manualApplyList.push({
-          companyName: op.startup.name,
-          roleTitle: op.title,
-          applyUrl: op.url ?? op.startup.careersUrl ?? "",
-          careersUrl: op.startup.careersUrl ?? "",
-          reason: "no_website",
-        });
+        if (isFreshOpening(op)) {
+          manualApplyList.push({
+            companyName: op.startup.name,
+            roleTitle: op.title,
+            applyUrl: op.url ?? op.startup.careersUrl ?? "",
+            careersUrl: op.startup.careersUrl ?? "",
+            reason: "no_website",
+          });
+        }
         continue;
       }
     }
@@ -176,7 +186,7 @@ async function main() {
   }
   console.log(`Deep-scanning ${toScan.length} candidate startups (resolved ${resolveAttempts} missing-website lookups)...`);
 
-  for (let i = 0; i < toScan.length && queuedNow < 20; i += 4) {
+  for (let i = 0; i < toScan.length && queuedNow < 25; i += 4) {
     const batch = toScan.slice(i, i + 4);
     const scannedBatch = await Promise.all(
       batch.map(async (op) => ({
@@ -185,7 +195,7 @@ async function main() {
       }))
     );
     for (const { op, targets } of scannedBatch) {
-      if (queuedNow >= 20) continue;
+      if (queuedNow >= 25) continue;
       const pairList = [
         targets.firmTarget
           ? { type: "firm_application" as const, target: targets.firmTarget }
@@ -199,13 +209,15 @@ async function main() {
       );
       if (pairList.length === 0) {
         await markStartupScanMiss(op.startup.id, "outreach_no_email");
-        manualApplyList.push({
-          companyName: op.startup.name,
-          roleTitle: op.title,
-          applyUrl: op.url ?? op.startup.careersUrl ?? op.startup.website ?? "",
-          careersUrl: op.startup.careersUrl ?? op.startup.website ?? "",
-          reason: "no_public_email",
-        });
+        if (isFreshOpening(op)) {
+          manualApplyList.push({
+            companyName: op.startup.name,
+            roleTitle: op.title,
+            applyUrl: op.url ?? op.startup.careersUrl ?? op.startup.website ?? "",
+            careersUrl: op.startup.careersUrl ?? op.startup.website ?? "",
+            reason: "no_public_email",
+          });
+        }
         continue;
       }
 

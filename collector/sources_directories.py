@@ -1553,7 +1553,17 @@ def collect_unstop_jobs(
     if query.strip():
         search_terms = [clean_text(t) for t in query.split(",") if clean_text(t)][:5]
     else:
-        search_terms = ["backend", "software", "ai", "developer"]
+        search_terms = [
+            "backend",
+            "frontend",
+            "fullstack",
+            "software",
+            "ai",
+            "ml",
+            "python",
+            "data",
+            "developer",
+        ]
     records_by_norm: Dict[str, StartupRecord] = {}
     seen_urls: set[str] = set()
     today_iso = datetime.now(timezone.utc).date().isoformat()
@@ -1562,7 +1572,7 @@ def collect_unstop_jobs(
         try:
             resp = client.get(
                 api_url,
-                params={"opportunity": "internships", "searchTerm": term, "per_page": 30},
+                params={"opportunity": "internships", "searchTerm": term, "per_page": 50},
                 timeout=12.0,
                 follow_redirects=True,
             )
@@ -2127,7 +2137,7 @@ def collect_careerlift(
     yesterday_iso = (now_date - timedelta(days=1)).isoformat()
     default_city = "Delhi" if (not cities or "Delhi" in cities) else cities[0]
 
-    for page_num in range(1, 5):
+    for page_num in range(1, 9):
         page_url = f"{base_url}/jobs" if page_num == 1 else f"{base_url}/jobs?page={page_num}"
         try:
             resp = client.get(page_url, timeout=15.0, follow_redirects=True)
