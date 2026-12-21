@@ -23,6 +23,7 @@ import {
 } from "../src/lib/website-resolver";
 
 const DAILY_CAP = Math.min(Number(process.env.OUTREACH_DAILY_CAP ?? "20") || 20, 30);
+const FOLLOWUP_DAILY_CAP = Math.min(Number(process.env.OUTREACH_FOLLOWUP_DAILY_CAP ?? "8") || 8, 15);
 const MIN_MATCH_SCORE = Number(process.env.OUTREACH_MIN_SCORE ?? "70") || 70;
 const MAX_JOB_AGE_HOURS = Number(process.env.OUTREACH_MAX_AGE_HOURS ?? "72") || 72;
 const BACKFILL_MAX_AGE_DAYS = Number(process.env.OUTREACH_BACKFILL_DAYS ?? "30") || 30;
@@ -306,17 +307,23 @@ async function main() {
     }
   }
 
-  // 2. Check remaining daily send quota (anchored to IST midnight)
+  // 2. Check remaining daily quotas (anchored to IST midnight; follow-ups have their own cap)
   const sentToday = await prisma.outreachApplication.count({
     where: { status: { in: ["sent", "replied"] }, sentAt: { gte: ist.startOfDayUtc } },
   });
   let remaining = Math.max(0, DAILY_CAP - sentToday);
-  console.log(`Sent today: ${sentToday}/${DAILY_CAP}. Remaining quota: ${remaining}`);
-
-  if (remaining === 0) {
-    console.log("Daily safe cap reached.");
-    return;
-  }
+  const followUpsSentToday = await prisma.outreachApplication.count({
+    where: {
+      status: "sent",
+      sentAt: { lt: ist.startOfDayUtc },
+      followUpAt: null,
+      updatedAt: { gte: ist.startOfDayUtc },
+    },
+  });
+  let followUpRemaining = Math.max(0, FOLLOWUP_DAILY_CAP - followUpsSentToday);
+  console.log(
+    `Sent today: ${sentToday}/${DAILY_CAP} new (remaining: ${remaining}) | ${followUpsSentToday}/${FOLLOWUP_DAILY_CAP} follow-ups (remaining: ${followUpRemaining})`
+  );
 
   // 3. Clean up any queued rows below MIN_MATCH_SCORE, then send top queued matches
   const lowScoreSkipped = await prisma.outreachApplication.updateMany({
@@ -330,86 +337,91 @@ async function main() {
     console.log(`Marked ${lowScoreSkipped.count} low-score (<${MIN_MATCH_SCORE}) queued row(s) as skipped.`);
   }
 
-  const readyToSend = await prisma.outreachApplication.findMany({
-    where: {
-      status: "queued",
-      matchScore: { gte: MIN_MATCH_SCORE },
-    },
-    orderBy: [{ matchScore: "desc" }, { createdAt: "asc" }],
-    take: Math.max(remaining * 4, 60),
-  });
-
   let sentCount = 0;
-  for (const app of readyToSend) {
-    if (remaining <= 0) break;
-    if (
-      !isEntryLevelOrInternSoftwareRole(app.roleTitle, app.companyName) ||
-      !classifyViableOutreachEmail(app.targetEmail)
-    ) {
-      await prisma.outreachApplication.update({
-        where: { id: app.id },
-        data: { status: "skipped" },
-      });
-      continue;
-    }
+  if (remaining > 0) {
+    const readyToSend = await prisma.outreachApplication.findMany({
+      where: {
+        status: "queued",
+        matchScore: { gte: MIN_MATCH_SCORE },
+      },
+      orderBy: [{ matchScore: "desc" }, { createdAt: "asc" }],
+      take: Math.max(remaining * 4, 60),
+    });
 
-    if (DRY_RUN) {
-      console.log(`[DRY RUN] Would send to ${app.targetEmail} (${app.emailCategory}) | ${app.companyName} - ${app.roleTitle} (${app.matchScore}%)`);
-      continue;
-    }
-
-    const tailored = app.tailoredResumeJson as unknown as TailoredResumeData;
-    const { pdfBuffer } = await renderTailoredResumePdf(profile, tailored);
-    const safeFile = `${profile.fullName}_${app.companyName}_Resume.pdf`.replace(
-      /[^a-zA-Z0-9._-]+/g,
-      "_"
-    );
-
-    try {
-      await sendOutreachEmail({
-        fromName: profile.fullName,
-        to: app.targetEmail,
-        subject: app.coverSubject,
-        text: app.coverBody,
-        pdfFilename: safeFile,
-        pdfBuffer,
-      });
-      const now = new Date();
-      await prisma.outreachApplication.update({
-        where: { id: app.id },
-        data: {
-          status: "sent",
-          sentAt: now,
-          followUpAt: new Date(now.getTime() + 4 * 24 * 60 * 60 * 1000),
-        },
-      });
-      sentCount += 1;
-      remaining -= 1;
-      console.log(`Sent [${sentCount}] -> ${app.targetEmail} (${app.companyName})`);
-      if (remaining > 0) {
-        await new Promise((r) => setTimeout(r, 15_000));
+    for (const app of readyToSend) {
+      if (remaining <= 0) break;
+      if (
+        !isEntryLevelOrInternSoftwareRole(app.roleTitle, app.companyName) ||
+        !classifyViableOutreachEmail(app.targetEmail)
+      ) {
+        await prisma.outreachApplication.update({
+          where: { id: app.id },
+          data: { status: "skipped" },
+        });
+        continue;
       }
-    } catch (err) {
-      console.error(`Failed sending to ${app.targetEmail}:`, err);
+
+      if (DRY_RUN) {
+        console.log(`[DRY RUN] Would send to ${app.targetEmail} (${app.emailCategory}) | ${app.companyName} - ${app.roleTitle} (${app.matchScore}%)`);
+        continue;
+      }
+
+      const tailored = app.tailoredResumeJson as unknown as TailoredResumeData;
+      const { pdfBuffer } = await renderTailoredResumePdf(profile, tailored);
+      const safeFile = `${profile.fullName}_${app.companyName}_Resume.pdf`.replace(
+        /[^a-zA-Z0-9._-]+/g,
+        "_"
+      );
+
+      try {
+        await sendOutreachEmail({
+          fromName: profile.fullName,
+          to: app.targetEmail,
+          subject: app.coverSubject,
+          text: app.coverBody,
+          pdfFilename: safeFile,
+          pdfBuffer,
+        });
+        const now = new Date();
+        await prisma.outreachApplication.update({
+          where: { id: app.id },
+          data: {
+            status: "sent",
+            sentAt: now,
+            followUpAt: new Date(now.getTime() + 4 * 24 * 60 * 60 * 1000),
+          },
+        });
+        sentCount += 1;
+        remaining -= 1;
+        console.log(`Sent [${sentCount}] -> ${app.targetEmail} (${app.companyName})`);
+        if (remaining > 0) {
+          await new Promise((r) => setTimeout(r, 15_000));
+        }
+      } catch (err) {
+        console.error(`Failed sending to ${app.targetEmail}:`, err);
+      }
     }
+  } else {
+    console.log("Daily new-application cap reached.");
   }
 
   console.log(`Weekday outreach completed. Sent ${sentCount} new applications.`);
 
-  // 4. Send up to 4 polite 4-day follow-ups within remaining daily quota
-  if (remaining > 0) {
+  // 4. Send polite 4-day follow-ups using separate FOLLOWUP_DAILY_CAP (default 8/day)
+  if (followUpRemaining > 0) {
     const dueFollowUps = await prisma.outreachApplication.findMany({
       where: {
         status: "sent",
         followUpAt: { lte: new Date() },
       },
       orderBy: { followUpAt: "asc" },
-      take: Math.max(Math.min(remaining, 4) * 4, 20),
+      take: Math.max(followUpRemaining * 4, 32),
     });
 
     let followUpsSent = 0;
+    let dryRunFollowUps = 0;
     for (const app of dueFollowUps) {
-      if (followUpsSent >= 4 || remaining <= 0) break;
+      if (followUpRemaining <= 0 || dryRunFollowUps >= followUpRemaining) break;
       if (!isEntryLevelOrInternSoftwareRole(app.roleTitle, app.companyName)) continue;
       if (!classifyViableOutreachEmail(app.targetEmail)) continue;
       const followSubject = `Re: ${app.coverSubject}`;
@@ -425,6 +437,7 @@ async function main() {
 
       if (DRY_RUN) {
         console.log(`[DRY RUN] Would follow up -> ${app.targetEmail} (${app.companyName})`);
+        dryRunFollowUps += 1;
         continue;
       }
 
@@ -440,9 +453,9 @@ async function main() {
           data: { followUpAt: null },
         });
         followUpsSent += 1;
-        remaining -= 1;
+        followUpRemaining -= 1;
         console.log(`Follow-up [${followUpsSent}] -> ${app.targetEmail} (${app.companyName})`);
-        if (remaining > 0) {
+        if (followUpRemaining > 0) {
           await new Promise((r) => setTimeout(r, 15_000));
         }
       } catch (err) {
@@ -450,6 +463,8 @@ async function main() {
       }
     }
     console.log(`Sent ${followUpsSent} follow-ups.`);
+  } else {
+    console.log("Daily follow-up cap reached.");
   }
 }
 

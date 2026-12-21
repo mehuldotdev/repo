@@ -67,6 +67,7 @@ jobs:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OUTREACH_DAILY_CAP: ${{ inputs.daily_cap || '20' }}
+          OUTREACH_FOLLOWUP_DAILY_CAP: "8"
           OUTREACH_DRY_RUN: ${{ inputs.dry_run || 'false' }}
           FORCE_SEND_NOW: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
         run: npx --yes tsx scripts/auto-apply-weekday.ts
