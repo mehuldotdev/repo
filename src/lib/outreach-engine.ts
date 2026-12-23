@@ -118,8 +118,8 @@ function decodeCfEmails(html: string): string[] {
 
 function normalizeObfuscatedEmails(html: string): string {
   return html
-    .replace(/\\u0040|&#64;|&#x40;/gi, "@")
-    .replace(/&#46;|&#x2e;/gi, ".")
+    .replace(/\\u0040|\\x40|%40|&#64;|&#x40;/gi, "@")
+    .replace(/&#46;|&#x2e;|%2e/gi, ".")
     .replace(/\s*(?:\[at\]|\(at\))\s*/gi, "@")
     .replace(/\s*(?:\[dot\]|\(dot\))\s*/gi, ".");
 }
@@ -138,7 +138,7 @@ function extractEmailsFromPage(page: { finalUrl: string; html: string }, rawFoun
 async function fetchHtmlPage(url: string): Promise<{ finalUrl: string; html: string } | null> {
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timer = setTimeout(() => controller.abort(), 6500);
     const res = await fetch(url, {
       signal: controller.signal,
       redirect: "follow",
@@ -331,9 +331,15 @@ export async function discoverDeepOutreachTargets(
 
   let result = await resolveTargetsFromFound();
   if (!result.firmTarget) {
-    // Check common careers/jobs subdomains directly (no CAPTCHA-gated search engines)
+    // Check www. fallback + common HR/careers subdomains directly (no CAPTCHA-gated search engines)
     const rootDomain = host.toLowerCase().replace(/^www\./, "");
-    const subdomainUrls = [`https://careers.${rootDomain}/`, `https://jobs.${rootDomain}/`];
+    const subdomainUrls = [
+      ...(host.toLowerCase().startsWith("www.") ? [] : [`https://www.${rootDomain}/`, `https://www.${rootDomain}/careers`]),
+      `https://careers.${rootDomain}/`,
+      `https://jobs.${rootDomain}/`,
+      `https://hr.${rootDomain}/`,
+      `https://talent.${rootDomain}/`,
+    ];
     const subPages = await Promise.all(subdomainUrls.map((u) => fetchHtmlPage(u)));
     let added = false;
     for (const page of subPages) {

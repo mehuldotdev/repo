@@ -2248,6 +2248,59 @@ def collect_careerlift(
             stat["failed"] += 1
             logs.append(f"[careerlift:{page_url}] error: {exc}")
 
+    # Extract direct non-ATS company websites from CareerLift detail pages when exposed
+    req_headers = dict(client.headers)
+    ats_skip = (
+        "carrerlift.in", "careerlift.in", "linkedin.", "unstop.", "wellfound.", "angel.co",
+        "rippling.", "greenhouse.", "lever.", "workday", "myworkdayjobs", "ashbyhq.",
+        "smartrecruiters.", "zohorecruit", "keka.", "darwinbox.", "bamboohr.", "freshteam.",
+        "jobvite.", "icims.", "taleo.", "successfactors.", "indeed.", "naukri.", "foundit.",
+        "internshala.", "instahyre.", "cutshort.", "hirist.", "docs.google.", "forms.gle",
+        "forms.", "onesurvey.", "turbohire.", "pyjamahr.", "klimb.io", "skillate.",
+        "recruitee.", "workable.", "breezy.hr", "teamtailor.", "personio.", "dover.com",
+        "comeet.", "applytojob.", "jazzhr", "adp.com", "oraclecloud", "ultipro.", "brassring.",
+        "airtable.", "tally.so", "typeform.", "notion.site", "whatsapp.", "t.me", "youtube.",
+        "instagram.", "facebook.", "twitter.", "x.com",
+    )
+
+    def _fetch_careerlift_website(detail_url: str) -> Optional[str]:
+        try:
+            r = httpx.get(detail_url, headers=req_headers, timeout=8.0, follow_redirects=True)
+            if r.status_code != 200:
+                return None
+            dsoup = BeautifulSoup(r.text, "lxml")
+            for lnk in dsoup.select("a[href^='http']"):
+                href = (lnk.get("href") or "").strip()
+                low = href.lower()
+                if any(b in low for b in ats_skip):
+                    continue
+                if "apply" in clean_text(lnk.get_text(" ", strip=True)).lower():
+                    return normalize_website_url(href)
+        except Exception:
+            pass
+        return None
+
+    cl_targets = [
+        (norm, rec.careersUrl)
+        for norm, rec in records_by_norm.items()
+        if not rec.website and rec.careersUrl
+    ][:30]
+    if cl_targets:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            found_sites = list(
+                pool.map(lambda pair: (pair[0], _fetch_careerlift_website(pair[1])), cl_targets)
+            )
+        enriched_sites = 0
+        for norm, site in found_sites:
+            if site and norm in records_by_norm:
+                records_by_norm[norm].website = site
+                records_by_norm[norm].set_field_source(
+                    "website", records_by_norm[norm].careersUrl or "", "third_party"
+                )
+                enriched_sites += 1
+        stat["websitesExtracted"] = enriched_sites
+        logs.append(f"[careerlift] extracted {enriched_sites}/{len(cl_targets)} direct company websites")
+
     stat["extracted"] = len(records_by_norm)
     logs.append(
         f"[careerlift] extracted {len(seen_urls)} NCR/Remote tech roles -> {len(records_by_norm)} companies"

@@ -134,11 +134,18 @@ async function main() {
     return true;
   };
 
-  const freshStrict = openings.filter(
-    (op) => isFreshOpening(op) && isStrictSoftwareInternRole(op.title, op.startup.name) && isCandidateEligible(op)
+  const sortWithSiteFirst = (list: typeof openings) =>
+    [...list].sort((a, b) => Number(Boolean(b.startup.website)) - Number(Boolean(a.startup.website)));
+
+  const freshStrict = sortWithSiteFirst(
+    openings.filter(
+      (op) => isFreshOpening(op) && isStrictSoftwareInternRole(op.title, op.startup.name) && isCandidateEligible(op)
+    )
   );
-  const freshEntry = openings.filter(
-    (op) => isFreshOpening(op) && isEntryLevelOrInternSoftwareRole(op.title, op.startup.name) && isCandidateEligible(op)
+  const freshEntry = sortWithSiteFirst(
+    openings.filter(
+      (op) => isFreshOpening(op) && isEntryLevelOrInternSoftwareRole(op.title, op.startup.name) && isCandidateEligible(op)
+    )
   );
   const backfillWithSite = openings.filter(
     (op) => !isFreshOpening(op) && Boolean(op.startup.website) && isEntryLevelOrInternSoftwareRole(op.title, op.startup.name) && isCandidateEligible(op)
@@ -156,20 +163,26 @@ async function main() {
     reason: string;
   }> = [];
 
-  // Ensure startups without stored websites get resolved (bounded per run to avoid search throttling)
+  // Separate known-website startups (always scan first) and resolve missing websites in parallel batches of 6
+  const withSite = rawCandidates.filter((op) => Boolean(op.startup.website));
+  const missingSite = rawCandidates.filter((op) => !op.startup.website).slice(0, 60);
+  const toScan: typeof rawCandidates = withSite.slice(0, 80);
+
   let resolveAttempts = 0;
-  const toScan: typeof rawCandidates = [];
-  for (const op of rawCandidates) {
-    if (toScan.length >= 80) break;
-    if (!op.startup.website) {
-      if (resolveAttempts >= 60) continue;
-      resolveAttempts += 1;
-      op.startup.website = await resolveAndSaveStartupWebsite(
-        op.startup.id,
-        op.startup.name,
-        op.startup.location
-      );
-      if (!op.startup.website) {
+  for (let i = 0; i < missingSite.length && toScan.length < 80; i += 6) {
+    const batch = missingSite.slice(i, i + 6);
+    resolveAttempts += batch.length;
+    const resolved = await Promise.all(
+      batch.map(async (op) => ({
+        op,
+        site: await resolveAndSaveStartupWebsite(op.startup.id, op.startup.name, op.startup.location),
+      }))
+    );
+    for (const { op, site } of resolved) {
+      if (site) {
+        op.startup.website = site;
+        if (toScan.length < 80) toScan.push(op);
+      } else {
         await markStartupScanMiss(op.startup.id, "outreach_no_website");
         if (isFreshOpening(op)) {
           manualApplyList.push({
@@ -180,10 +193,8 @@ async function main() {
             reason: "no_website",
           });
         }
-        continue;
       }
     }
-    toScan.push(op);
   }
   console.log(`Deep-scanning ${toScan.length} candidate startups (resolved ${resolveAttempts} missing-website lookups)...`);
 
