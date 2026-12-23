@@ -4,6 +4,16 @@ export interface WebSearchResult {
   snippet: string;
 }
 
+let queriesUsedThisRun = 0;
+
+function getMaxQueriesPerRun(): number {
+  return Math.max(0, Number(process.env.SEARCH_API_MAX_QUERIES_PER_RUN ?? "60") || 60);
+}
+
+export function getSearchApiUsage(): { used: number; limit: number } {
+  return { used: queriesUsedThisRun, limit: getMaxQueriesPerRun() };
+}
+
 /**
  * Returns true if either SERPER_API_KEY (serper.dev) or BRAVE_SEARCH_API_KEY is configured.
  * Both offer free tiers and avoid CAPTCHA blocks faced by direct HTML search scraping.
@@ -24,6 +34,10 @@ export async function searchWebSnippets(
 ): Promise<WebSearchResult[]> {
   const serperKey = process.env.SERPER_API_KEY?.trim();
   const braveKey = process.env.BRAVE_SEARCH_API_KEY?.trim();
+  if (!serperKey && !braveKey) return [];
+  const limitPerRun = getMaxQueriesPerRun();
+  if (queriesUsedThisRun >= limitPerRun) return [];
+  queriesUsedThisRun += 1;
   const limit = Math.min(Math.max(num, 1), 10);
 
   if (serperKey) {

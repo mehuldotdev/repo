@@ -5,7 +5,6 @@ import { NCR_CITIES } from "../src/lib/types";
 export const LIVE_JOB_SOURCES = [
   "linkedin_jobs",
   "devsunite",
-  "useastra",
   "unstop_jobs",
   "gullyhire",
   "wellfound",

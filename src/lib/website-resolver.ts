@@ -370,6 +370,7 @@ export async function resolveAndSaveStartupWebsite(
 }
 
 const SCAN_MISS_TTL_MS = 3 * 24 * 60 * 60 * 1000;
+const SEARCH_API_SCAN_MISS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function isRecentlyScannedWithoutEmail(
   lastEnrichStatus?: string | null,
@@ -382,7 +383,8 @@ export function isRecentlyScannedWithoutEmail(
     return false;
   }
   if (!lastEnrichedAt) return false;
-  return Date.now() - lastEnrichedAt.getTime() < SCAN_MISS_TTL_MS;
+  const ttl = hasSearchApiConfigured() ? SEARCH_API_SCAN_MISS_TTL_MS : SCAN_MISS_TTL_MS;
+  return Date.now() - lastEnrichedAt.getTime() < ttl;
 }
 
 export async function markStartupScanMiss(

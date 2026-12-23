@@ -10,6 +10,7 @@ import {
   scoreAndTailorJob,
 } from "../src/lib/outreach-engine";
 import { ensureDbConnected, prisma } from "../src/lib/prisma";
+import { getSearchApiUsage, hasSearchApiConfigured } from "../src/lib/search-api";
 import type { TailoredResumeData } from "../src/lib/resume-pdf";
 import {
   isEntryLevelOrInternSoftwareRole,
@@ -306,10 +307,24 @@ async function main() {
     }
   }
   console.log(`Discovered & queued ${queuedNow} new viable matches.`);
+  if (hasSearchApiConfigured()) {
+    const usage = getSearchApiUsage();
+    console.log(`Search API queries used this run: ${usage.used}/${usage.limit}`);
+  }
 
   if (manualApplyList.length > 0) {
-    console.log(`--- Manual Careers-Page Apply List (${manualApplyList.length}) ---`);
-    const lines = manualApplyList.map(
+    const prioritizedManual = [...manualApplyList]
+      .filter((m, idx, arr) => arr.findIndex((x) => x.companyName === m.companyName && x.roleTitle === m.roleTitle) === idx)
+      .sort(
+        (a, b) =>
+          Number(isStrictSoftwareInternRole(b.roleTitle, b.companyName)) -
+            Number(isStrictSoftwareInternRole(a.roleTitle, a.companyName)) ||
+          Number(/linkedin\.com|wellfound\.com/i.test(b.applyUrl)) -
+            Number(/linkedin\.com|wellfound\.com/i.test(a.applyUrl))
+      )
+      .slice(0, 15);
+    console.log(`--- Manual Careers-Page Apply List (top ${prioritizedManual.length} of ${manualApplyList.length}) ---`);
+    const lines = prioritizedManual.map(
       (m, idx) =>
         `${idx + 1}. ${m.companyName} — ${m.roleTitle} (${m.reason})\n   Apply: ${m.applyUrl || "N/A"}${m.careersUrl && m.careersUrl !== m.applyUrl ? `\n   Careers/Site: ${m.careersUrl}` : ""}`
     );
@@ -317,16 +332,16 @@ async function main() {
     if (!DRY_RUN) {
       try {
         await sendSelfDigestEmail({
-          subject: `[NCR Scout] ${manualApplyList.length} Portal/Careers-Page Jobs to Apply Manually`,
+          subject: `[NCR Scout] Top ${prioritizedManual.length} Portal/Careers-Page Jobs to Apply Manually`,
           text: [
             `Hi ${profile.fullName},`,
             ``,
-            `These fresh jobs had no public HR or employee email after scraping — apply directly via their careers/job links:`,
+            `Showing top ${prioritizedManual.length} of ${manualApplyList.length} fresh jobs without public HR emails — apply directly via their links:`,
             ``,
             ...lines,
           ].join("\n"),
         });
-        console.log(`Sent manual-apply digest (${manualApplyList.length} jobs) to ${profile.email}.`);
+        console.log(`Sent manual-apply digest (${prioritizedManual.length} jobs) to ${profile.email}.`);
       } catch (err) {
         console.error("Failed sending manual-apply digest:", err);
       }

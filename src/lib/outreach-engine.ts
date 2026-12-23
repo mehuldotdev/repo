@@ -505,8 +505,14 @@ function deterministicTailor(
     profile.summary?.trim() ||
     `B.Tech CSE developer skilled in ${topStackStr || "backend, AI, and full-stack engineering"}, applying for ${job.roleTitle} at ${job.companyName}.`;
 
+  const rawBullet = (topProj?.bullets[0] ?? "I shipped production features end-to-end")
+    .trim()
+    .replace(/\.+$/, "");
+  const formattedBullet = /^[A-Z][a-z]+ed\b/.test(rawBullet)
+    ? `I ${rawBullet.charAt(0).toLowerCase()}${rawBullet.slice(1)}`
+    : rawBullet;
   const projMention = topProj
-    ? `Recently I built ${topProj.name}${topProj.tech ? ` (${topProj.tech})` : ""}, where ${topProj.bullets[0] ?? "I shipped production features end-to-end"}.`
+    ? `Recently I built ${topProj.name}${topProj.tech ? ` (${topProj.tech})` : ""}, where ${formattedBullet}.`
     : `I have hands-on experience shipping projects with ${topStackStr || "modern web & backend tools"}.`;
 
   const linkLine = [profile.github, profile.portfolio].filter(Boolean).join(" | ");

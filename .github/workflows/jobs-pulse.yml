@@ -15,6 +15,10 @@ on:
         required: false
         default: ""
 
+concurrency:
+  group: jobs-pulse
+  cancel-in-progress: false
+
 jobs:
   jobs-pulse:
     runs-on: ubuntu-latest
