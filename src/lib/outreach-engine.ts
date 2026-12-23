@@ -476,6 +476,15 @@ function deterministicTailor(
   if (/intern|fresher|junior|0-1|0-2|entry/i.test(job.roleTitle) || job.roleType === "internship" || job.roleType === "fresher") {
     score += 10;
   }
+  // Ensure verified software/AI/DevOps/QA engineering roles don't fall below threshold when ATS blocks JD text
+  if (
+    matchedSkills.length === 0 &&
+    /\b(software|sde|swe|developer|backend|frontend|full\s*stack|fullstack|ai|ml|data|devops|cloud|qa|test|sdet|python|node|react|java|golang|mobile)\b/i.test(
+      job.roleTitle
+    )
+  ) {
+    score += 8;
+  }
   score = Math.min(score, 96);
 
   const reasons: string[] = [];

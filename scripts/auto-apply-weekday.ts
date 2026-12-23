@@ -160,9 +160,9 @@ async function main() {
   let resolveAttempts = 0;
   const toScan: typeof rawCandidates = [];
   for (const op of rawCandidates) {
-    if (toScan.length >= 60) break;
+    if (toScan.length >= 80) break;
     if (!op.startup.website) {
-      if (resolveAttempts >= 36) continue;
+      if (resolveAttempts >= 60) continue;
       resolveAttempts += 1;
       op.startup.website = await resolveAndSaveStartupWebsite(
         op.startup.id,
@@ -187,7 +187,7 @@ async function main() {
   }
   console.log(`Deep-scanning ${toScan.length} candidate startups (resolved ${resolveAttempts} missing-website lookups)...`);
 
-  for (let i = 0; i < toScan.length && queuedNow < 30; i += 4) {
+  for (let i = 0; i < toScan.length && queuedNow < 40; i += 4) {
     const batch = toScan.slice(i, i + 4);
     const scannedBatch = await Promise.all(
       batch.map(async (op) => ({
@@ -200,7 +200,7 @@ async function main() {
       }))
     );
     for (const { op, targets } of scannedBatch) {
-      if (queuedNow >= 30) continue;
+      if (queuedNow >= 40) continue;
       const pairList = [
         targets.firmTarget
           ? { type: "firm_application" as const, target: targets.firmTarget }

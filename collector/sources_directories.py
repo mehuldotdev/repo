@@ -2417,6 +2417,63 @@ def collect_internshala(
             stat["failed"] += 1
             logs.append(f"[internshala:{page_url}] error: {exc}")
 
+    # Enrich missing company websites directly from Internshala detail pages ("Website" link)
+    req_headers = dict(client.headers)
+
+    def _fetch_internshala_website(detail_url: str) -> Optional[str]:
+        try:
+            r = httpx.get(detail_url, headers=req_headers, timeout=8.0, follow_redirects=True)
+            if r.status_code != 200:
+                return None
+            dsoup = BeautifulSoup(r.text, "lxml")
+            for lnk in dsoup.select("div.website_link a[href], a[target='_blank'][href]"):
+                label = clean_text(lnk.get_text(" ", strip=True)).lower()
+                href = (lnk.get("href") or "").strip()
+                if not href.startswith("http"):
+                    continue
+                if any(
+                    bad in href.lower()
+                    for bad in (
+                        "internshala",
+                        "whatsapp.com",
+                        "instagram.com",
+                        "facebook.com",
+                        "twitter.com",
+                        "x.com",
+                        "linkedin.com",
+                        "youtube.com",
+                        "t.me",
+                    )
+                ):
+                    continue
+                parent_cls = " ".join(lnk.parent.get("class", []) if lnk.parent else [])
+                if "website" in label or "website_link" in parent_cls:
+                    return normalize_website_url(href)
+        except Exception:
+            pass
+        return None
+
+    detail_targets = [
+        (norm, rec.careersUrl)
+        for norm, rec in records_by_norm.items()
+        if not rec.website and rec.careersUrl
+    ][:45]
+    if detail_targets:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            found_sites = list(
+                pool.map(lambda pair: (pair[0], _fetch_internshala_website(pair[1])), detail_targets)
+            )
+        enriched_sites = 0
+        for norm, site in found_sites:
+            if site and norm in records_by_norm:
+                records_by_norm[norm].website = site
+                records_by_norm[norm].set_field_source(
+                    "website", records_by_norm[norm].careersUrl or "", "third_party"
+                )
+                enriched_sites += 1
+        stat["websitesExtracted"] = enriched_sites
+        logs.append(f"[internshala] extracted {enriched_sites}/{len(detail_targets)} company websites from detail pages")
+
     stat["extracted"] = len(records_by_norm)
     logs.append(f"[internshala] extracted {len(seen_urls)} NCR tech roles -> {len(records_by_norm)} companies")
     metrics["internshala"] = stat

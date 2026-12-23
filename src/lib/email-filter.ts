@@ -167,9 +167,95 @@ const VERIFIED_HR_SEGMENTS = new Set([
   "placements",
 ]);
 
+const VERIFIED_HR_QUALIFIERS = new Set([
+  "in",
+  "ind",
+  "india",
+  "global",
+  "apac",
+  "emea",
+  "us",
+  "usa",
+  "uk",
+  "eu",
+  "sg",
+  "gcc",
+  "ncr",
+  "delhi",
+  "gurgaon",
+  "gurugram",
+  "noida",
+  "blr",
+  "tech",
+  "eng",
+  "engineering",
+  "dev",
+  "software",
+  "it",
+  "ai",
+  "ml",
+  "data",
+  "campus",
+  "early",
+  "grad",
+  "grads",
+  "graduate",
+  "fresher",
+  "freshers",
+  "intern",
+  "interns",
+  "internship",
+  "team",
+  "dept",
+  "ops",
+  "group",
+  "hub",
+  "desk",
+  "corp",
+  "corporate",
+  "my",
+  "all",
+  "go",
+  "ask",
+  "join",
+  "work",
+]);
+
+const COMPOUND_HR_STEMS = [
+  "careers",
+  "career",
+  "hiring",
+  "recruitment",
+  "recruiting",
+  "recruiter",
+  "recruit",
+  "talentacquisition",
+  "talent",
+  "peopleops",
+  "humanresources",
+  "hrteam",
+  "hr",
+];
+
+function isVerifiedHrSegment(seg: string): boolean {
+  if (VERIFIED_HR_SEGMENTS.has(seg)) return true;
+  for (const stem of COMPOUND_HR_STEMS) {
+    if (seg.length <= stem.length) continue;
+    if (seg.startsWith(stem)) {
+      const rest = seg.slice(stem.length);
+      if (VERIFIED_HR_QUALIFIERS.has(rest)) return true;
+    }
+    if (seg.endsWith(stem)) {
+      const rest = seg.slice(0, seg.length - stem.length);
+      if (VERIFIED_HR_QUALIFIERS.has(rest)) return true;
+    }
+  }
+  return false;
+}
+
 function isVerifiedHrLocal(normalizedLocal: string): boolean {
   const segments = normalizedLocal.split(/[._+-]+/).filter(Boolean);
-  return segments.some((seg) => VERIFIED_HR_SEGMENTS.has(seg));
+  return segments.some((seg) => isVerifiedHrSegment(seg));
 }
 
 export function cleanRawEmail(raw: string): string | null {

@@ -188,7 +188,20 @@ function domainMatchesCompany(hostname: string, parsed: ReturnType<typeof cleanC
     return true;
   }
   const primary = parsed.brandTokens[0];
-  if (primary && primary.length >= 5 && (sld === primary || sld.startsWith(primary))) {
+  if (
+    parsed.brandTokens.length === 1 &&
+    primary &&
+    primary.length >= 5 &&
+    (sld === primary || sld.startsWith(primary))
+  ) {
+    return true;
+  }
+  if (
+    parsed.brandTokens.length >= 2 &&
+    primary &&
+    primary.length >= 6 &&
+    parsed.brandTokens.every((t) => sld.includes(t))
+  ) {
     return true;
   }
   return false;
