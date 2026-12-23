@@ -134,24 +134,35 @@ async function main() {
     return true;
   };
 
-  const sortWithSiteFirst = (list: typeof openings) =>
-    [...list].sort((a, b) => Number(Boolean(b.startup.website)) - Number(Boolean(a.startup.website)));
+  const isPrimarySource = (op: (typeof openings)[number]) =>
+    /linkedin\.com|wellfound\.com/i.test(`${op.sourceUrl ?? ""} ${op.url ?? ""}`);
 
-  const freshStrict = sortWithSiteFirst(
+  const sortPriority = (list: typeof openings) =>
+    [...list].sort(
+      (a, b) =>
+        Number(Boolean(b.startup.website)) - Number(Boolean(a.startup.website)) ||
+        Number(isPrimarySource(b)) - Number(isPrimarySource(a))
+    );
+
+  const freshStrict = sortPriority(
     openings.filter(
       (op) => isFreshOpening(op) && isStrictSoftwareInternRole(op.title, op.startup.name) && isCandidateEligible(op)
     )
   );
-  const freshEntry = sortWithSiteFirst(
+  const freshEntry = sortPriority(
     openings.filter(
       (op) => isFreshOpening(op) && isEntryLevelOrInternSoftwareRole(op.title, op.startup.name) && isCandidateEligible(op)
     )
   );
-  const backfillWithSite = openings.filter(
-    (op) => !isFreshOpening(op) && Boolean(op.startup.website) && isEntryLevelOrInternSoftwareRole(op.title, op.startup.name) && isCandidateEligible(op)
+  const backfillWithSite = sortPriority(
+    openings.filter(
+      (op) => !isFreshOpening(op) && Boolean(op.startup.website) && isEntryLevelOrInternSoftwareRole(op.title, op.startup.name) && isCandidateEligible(op)
+    )
   );
-  const backfillOther = openings.filter(
-    (op) => !isFreshOpening(op) && !op.startup.website && isEntryLevelOrInternSoftwareRole(op.title, op.startup.name) && isCandidateEligible(op)
+  const backfillOther = sortPriority(
+    openings.filter(
+      (op) => !isFreshOpening(op) && !op.startup.website && isEntryLevelOrInternSoftwareRole(op.title, op.startup.name) && isCandidateEligible(op)
+    )
   );
   const rawCandidates = [...freshStrict, ...freshEntry, ...backfillWithSite, ...backfillOther];
 
