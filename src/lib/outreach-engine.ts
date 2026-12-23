@@ -9,6 +9,7 @@ import type {
   ResumeProject,
   TailoredResumeData,
 } from "@/lib/resume-pdf";
+import { hasSearchApiConfigured, searchWebSnippets } from "@/lib/search-api";
 
 const EMAIL_REGEX = /\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,12}\b/g;
 
@@ -213,7 +214,8 @@ async function fetchGithubOrgEmployeeEmails(
  */
 export async function discoverDeepOutreachTargets(
   website: string | null,
-  careersUrl?: string | null
+  careersUrl?: string | null,
+  companyName?: string | null
 ): Promise<DeepOutreachTargets> {
   if (!website) return { firmTarget: null, employeeTarget: null };
   let root: string;
@@ -339,6 +341,33 @@ export async function discoverDeepOutreachTargets(
       const before = rawFound.size;
       extractEmailsFromPage(page, rawFound);
       if (rawFound.size > before) added = true;
+    }
+    if (added) {
+      result = await resolveTargetsFromFound();
+    }
+  }
+  if (!result.firmTarget && hasSearchApiConfigured() && companyName?.trim()) {
+    const rootDomain = host.toLowerCase().replace(/^www\./, "");
+    const cleanName = companyName.replace(/\b(private|limited|pvt|ltd|llp|inc)\b\.?/gi, "").trim();
+    const queries = [
+      `"${cleanName}" ("careers@" OR "hr@" OR "hiring@" OR "jobs@" OR "talent@" OR "recruitment@") "@${rootDomain}"`,
+      `"${cleanName}" ("careers@" OR "hr@" OR "hiring@" OR "jobs@" OR "talent@") email`,
+    ];
+    let added = false;
+    for (const q of queries) {
+      const snippets = await searchWebSnippets(q, 6);
+      for (const item of snippets) {
+        const blob = normalizeObfuscatedEmails(`${item.title} ${item.snippet}`);
+        const matches = blob.match(EMAIL_REGEX) ?? [];
+        for (const em of matches) {
+          const low = em.toLowerCase();
+          if (!rawFound.has(low) && isCompanyDomainMatch(low, host)) {
+            rawFound.set(low, item.url || root);
+            added = true;
+          }
+        }
+      }
+      if (added) break;
     }
     if (added) {
       result = await resolveTargetsFromFound();

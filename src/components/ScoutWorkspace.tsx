@@ -572,6 +572,8 @@ export function ScoutWorkspace() {
                   <option value="gullyhire">GullyHire</option>
                   <option value="wellfound">Wellfound</option>
                   <option value="careerlift">CareerLift</option>
+                  <option value="internshala">Internshala</option>
+                  <option value="instahyre">Instahyre</option>
                 </select>
               </div>
 

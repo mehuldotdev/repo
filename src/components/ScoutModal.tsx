@@ -40,6 +40,8 @@ export function ScoutModal({
     "gullyhire",
     "wellfound",
     "careerlift",
+    "internshala",
+    "instahyre",
   ]);
   const [query, setQuery] = useState("");
   const [sinceDate, setSinceDate] = useState("2026-06-01");

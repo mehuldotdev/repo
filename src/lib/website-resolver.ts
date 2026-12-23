@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { hasSearchApiConfigured, searchWebSnippets } from "@/lib/search-api";
 
 const NOISE_HOST_SUFFIXES = [
   "linkedin.com",
@@ -301,7 +302,40 @@ export async function resolveStartupWebsite(
   const results = await Promise.all(
     probeUrls.map((url) => fetchAndVerifyHomepage(url, parsed, city))
   );
-  return results.find((u): u is string => Boolean(u)) ?? null;
+  const probed = results.find((u): u is string => Boolean(u));
+  if (probed) return probed;
+
+  // Optional Search API fallback (Serper / Brave) when configured via env vars
+  if (hasSearchApiConfigured()) {
+    const snippets = await searchWebSnippets(
+      `"${parsed.displayName}" ${city} official website`,
+      6
+    );
+    const seenRoots = new Set<string>();
+    const candidateRoots: string[] = [];
+    for (const item of snippets) {
+      try {
+        const u = new URL(item.url);
+        if (isNoiseHost(u.hostname)) continue;
+        const root = `${u.protocol}//${u.hostname}/`;
+        if (!seenRoots.has(root)) {
+          seenRoots.add(root);
+          candidateRoots.push(root);
+        }
+      } catch {
+        continue;
+      }
+      if (candidateRoots.length >= 4) break;
+    }
+    if (candidateRoots.length > 0) {
+      const verified = await Promise.all(
+        candidateRoots.map((u) => fetchAndVerifyHomepage(u, parsed, city))
+      );
+      return verified.find((u): u is string => Boolean(u)) ?? null;
+    }
+  }
+
+  return null;
 }
 
 export async function resolveAndSaveStartupWebsite(

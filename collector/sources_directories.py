@@ -2254,3 +2254,280 @@ def collect_careerlift(
     )
     metrics["careerlift"] = stat
     return list(records_by_norm.values())
+
+
+def _infer_tech_role_type(title: str) -> str:
+    lower_t = title.lower()
+    if any(k in lower_t for k in ("backend", "back-end", "node", "django", "golang", "fastapi", "java", "spring")):
+        return "backend"
+    if any(k in lower_t for k in ("full stack", "fullstack", "full-stack", "mern", "mean")):
+        return "fullstack"
+    if any(k in lower_t for k in ("frontend", "front-end", "react", "next.js", "flutter", "android", "ios", "mobile")):
+        return "frontend"
+    if any(k in lower_t for k in ("ai", "ml", "machine learning", "data", "analytics", "llm", "nlp", "computer vision")):
+        return "ai_ml"
+    if "intern" in lower_t or "trainee" in lower_t:
+        return "internship"
+    return "fresher"
+
+
+def collect_internshala(
+    client: httpx.Client,
+    cities: List[str],
+    query: str,
+    logs: List[str],
+    metrics: Dict[str, Any],
+) -> List[StartupRecord]:
+    """Direct SSR scraper for Internshala Delhi/Gurgaon/Noida tech internships & fresher dev jobs."""
+    urls = [
+        ("https://internshala.com/internships/software-development-internship-in-delhi,gurgaon,noida/", True),
+        ("https://internshala.com/internships/computer-science-internship-in-delhi,gurgaon,noida/", True),
+        ("https://internshala.com/internships/web-development-internship-in-delhi,gurgaon,noida/", True),
+        ("https://internshala.com/internships/artificial-intelligence-ai-internship-in-delhi,gurgaon,noida/", True),
+        ("https://internshala.com/internships/machine-learning-internship-in-delhi,gurgaon,noida/", True),
+        ("https://internshala.com/internships/python-django-internship-in-delhi,gurgaon,noida/", True),
+        ("https://internshala.com/internships/node-js-development-internship-in-delhi,gurgaon,noida/", True),
+        ("https://internshala.com/internships/full-stack-development-internship-in-delhi,gurgaon,noida/", True),
+        ("https://internshala.com/internships/backend-development-internship-in-delhi,gurgaon,noida/", True),
+        ("https://internshala.com/internships/data-science-internship-in-delhi,gurgaon,noida/", True),
+        ("https://internshala.com/fresher-jobs/software-development-jobs-in-delhi,gurgaon,noida/", False),
+    ]
+    stat: Dict[str, Any] = {
+        "source": "internshala",
+        "url": "https://internshala.com/internships/computer-science-internship-in-delhi,gurgaon,noida/",
+        "status": "completed",
+        "discovered": 0,
+        "extracted": 0,
+        "failed": 0,
+    }
+    non_software_re = re.compile(
+        r"\b(video|film|editor|editing|graphic|ui\s*/?\s*ux|designer|marketing|sales|business\s+development|bde|bda|hr|human\s+resource|recruit|talent\s+acquisition|content|copywrit|seo|social\s+media|telecall|counsel|tutor|trainer|teaching|teacher|faculty|annotation|data\s+collection|voice|operations|logistics|supply\s+chain|account(?:s|ing|ant)|finance|legal|campus\s+ambassador|fundrais|event|growth\s+strategist|product\s+management|data\s+entry|wordpress\s+editor)\b",
+        re.IGNORECASE,
+    )
+    senior_re = re.compile(
+        r"\b(senior|sr\.?|lead|principal|staff|manager|director|vp|head\s+of|architect)\b",
+        re.IGNORECASE,
+    )
+    days_re = re.compile(r"\b(\d+)\s*day", re.IGNORECASE)
+    weeks_re = re.compile(r"\b(\d+)\s*week", re.IGNORECASE)
+    months_re = re.compile(r"\b(\d+)\s*month", re.IGNORECASE)
+
+    q_phrases = [clean_text(p).lower() for p in query.split(",") if clean_text(p)] if query.strip() else []
+    now_date = datetime.now(timezone.utc).date()
+    today_iso = now_date.isoformat()
+    default_city = "Delhi" if (not cities or "Delhi" in cities) else cities[0]
+    records_by_norm: Dict[str, StartupRecord] = {}
+    seen_urls: set[str] = set()
+
+    for page_url, is_internship in urls:
+        try:
+            resp = client.get(page_url, timeout=15.0, follow_redirects=True)
+            if resp.status_code != 200:
+                stat["failed"] += 1
+                continue
+            soup = BeautifulSoup(resp.text, "lxml")
+            for card in soup.select(".individual_internship"):
+                title_el = card.select_one("a.job-title-href, h3.job-internship-name a")
+                comp_el = card.select_one(".company-name")
+                loc_el = card.select_one(".locations, .location_link")
+                raw_title = clean_text(title_el.get_text(" ", strip=True)) if title_el else ""
+                company = clean_text(comp_el.get_text(" ", strip=True)) if comp_el else ""
+                raw_href = (title_el.get("href") or "").strip() if title_el else ""
+                if not raw_title or not company or not raw_href:
+                    continue
+                if non_software_re.search(raw_title) or senior_re.search(raw_title):
+                    continue
+
+                title = raw_title
+                if is_internship and not re.search(r"\b(intern|internship|trainee)\b", title, re.IGNORECASE):
+                    title = f"{title} Intern"
+
+                job_url = urljoin("https://internshala.com", raw_href.split("?")[0])
+                if job_url in seen_urls:
+                    continue
+
+                loc_text = clean_text(loc_el.get_text(" ", strip=True)) if loc_el else ""
+                city = detect_ncr_city(f"{loc_text} {raw_href}")
+                if not city:
+                    if "work from home" in loc_text.lower() or "remote" in loc_text.lower():
+                        city = default_city
+                    else:
+                        continue
+                if cities and city not in cities:
+                    continue
+
+                if q_phrases:
+                    blob = f"{title} {company} {loc_text}".lower()
+                    if not any(all(tok in blob for tok in ph.split()) for ph in q_phrases):
+                        continue
+
+                posted_bits = " ".join(
+                    clean_text(el.get_text(" ", strip=True))
+                    for el in card.select(".status-success, .status-inactive, .status-info, .status-li")
+                ).lower()
+                if months_re.search(posted_bits):
+                    continue
+                m_w = weeks_re.search(posted_bits)
+                if m_w and int(m_w.group(1)) >= 3:
+                    continue
+                if "just now" in posted_bits or "today" in posted_bits or "hour" in posted_bits:
+                    posted_date = today_iso
+                elif (m_d := days_re.search(posted_bits)):
+                    posted_date = (now_date - timedelta(days=int(m_d.group(1)))).isoformat()
+                elif m_w:
+                    posted_date = (now_date - timedelta(days=int(m_w.group(1)) * 7)).isoformat()
+                else:
+                    posted_date = today_iso
+
+                seen_urls.add(job_url)
+                stat["discovered"] += 1
+                norm = normalize_company_name(company)
+                if not norm:
+                    continue
+
+                role_type = _infer_tech_role_type(title)
+                industry = "AI & SaaS" if role_type == "ai_ml" else (detect_industry(title) or "Software & Tech")
+                job = JobRecord(
+                    title=title,
+                    roleType=role_type,
+                    sourceUrl=page_url,
+                    classification="verified_active",
+                    location=city,
+                    url=job_url,
+                    postedDate=posted_date,
+                )
+                if norm in records_by_norm:
+                    rec = records_by_norm[norm]
+                    if not any(j.url == job.url for j in rec.openings):
+                        rec.openings.append(job)
+                else:
+                    rec = StartupRecord(
+                        name=company,
+                        location=city,
+                        industry=industry,
+                        description=f"Internshala listing: {title} ({loc_text or city})",
+                        careersUrl=job_url,
+                        operatingStatus="verified_active",
+                        openings=[job],
+                        sourceUrls=[page_url, job_url],
+                    )
+                    rec.set_field_source("location", page_url, "third_party")
+                    records_by_norm[norm] = rec
+        except Exception as exc:
+            stat["failed"] += 1
+            logs.append(f"[internshala:{page_url}] error: {exc}")
+
+    stat["extracted"] = len(records_by_norm)
+    logs.append(f"[internshala] extracted {len(seen_urls)} NCR tech roles -> {len(records_by_norm)} companies")
+    metrics["internshala"] = stat
+    return list(records_by_norm.values())
+
+
+def collect_instahyre(
+    client: httpx.Client,
+    cities: List[str],
+    query: str,
+    logs: List[str],
+    metrics: Dict[str, Any],
+) -> List[StartupRecord]:
+    """Direct SSR scraper for Instahyre Delhi NCR entry-level / tech engineering job pages."""
+    urls = [
+        "https://www.instahyre.com/python-jobs-in-delhi-ncr/",
+        "https://www.instahyre.com/backend-development-jobs-in-delhi-ncr/",
+        "https://www.instahyre.com/full-stack-development-jobs-in-delhi-ncr/",
+        "https://www.instahyre.com/frontend-development-jobs-in-delhi-ncr/",
+        "https://www.instahyre.com/machine-learning-jobs-in-delhi-ncr/",
+        "https://www.instahyre.com/software-engineering-jobs-in-delhi-ncr/",
+    ]
+    stat: Dict[str, Any] = {
+        "source": "instahyre",
+        "url": "https://www.instahyre.com/software-engineering-jobs-in-delhi-ncr/",
+        "status": "completed",
+        "discovered": 0,
+        "extracted": 0,
+        "failed": 0,
+    }
+    reject_re = re.compile(
+        r"\b(senior|sr\.?|staff|principal|lead|manager|director|vp|vice\s+president|head|architect|sde\s*(?:ii|iii|2|3)|sde-\s*(?:2|3)|eng(?:ineering)?\s+mgr|sales|marketing|hr|recruit|account|audit|assurance|operations|finance|legal|consultant|founding\s+engineer|avp|evp|svp|cto|ceo|coo|cpo)\b",
+        re.IGNORECASE,
+    )
+    tech_re = re.compile(
+        r"\b(software|developer|engineer|backend|front\s*end|frontend|full\s*stack|fullstack|python|node|react|next|java|go|golang|django|fastapi|ml|ai|machine\s+learning|data\s+(?:engineer|scientist|analyst)|devops|cloud|qa|test|sdet|sde|intern|trainee|associate|mobile|android|ios|flutter)\b",
+        re.IGNORECASE,
+    )
+    q_phrases = [clean_text(p).lower() for p in query.split(",") if clean_text(p)] if query.strip() else []
+    today_iso = datetime.now(timezone.utc).date().isoformat()
+    records_by_norm: Dict[str, StartupRecord] = {}
+    seen_urls: set[str] = set()
+
+    for page_url in urls:
+        try:
+            resp = client.get(page_url, timeout=15.0, follow_redirects=True)
+            if resp.status_code != 200:
+                stat["failed"] += 1
+                continue
+            soup = BeautifulSoup(resp.text, "lxml")
+            for a in soup.select('a[href*="/job-"]'):
+                job_url = urljoin("https://www.instahyre.com", (a.get("href") or "").strip()).split("?")[0]
+                if not job_url or job_url in seen_urls:
+                    continue
+                raw_text = clean_text(re.sub(r"\s+", " ", a.get_text(" ", strip=True)))
+                if " - " not in raw_text:
+                    continue
+                company, title = [clean_text(x) for x in raw_text.split(" - ", 1)]
+                if not company or not title:
+                    continue
+                if reject_re.search(title) or not tech_re.search(title):
+                    continue
+
+                city = detect_ncr_city(f"{job_url.replace('-', ' ')} {raw_text}")
+                if not city or (cities and city not in cities):
+                    continue
+
+                if q_phrases:
+                    blob = f"{title} {company} {city}".lower()
+                    if not any(all(tok in blob for tok in ph.split()) for ph in q_phrases):
+                        continue
+
+                seen_urls.add(job_url)
+                stat["discovered"] += 1
+                norm = normalize_company_name(company)
+                if not norm:
+                    continue
+
+                role_type = _infer_tech_role_type(title)
+                industry = "AI & SaaS" if role_type == "ai_ml" else (detect_industry(title) or "Software & Tech")
+                job = JobRecord(
+                    title=title,
+                    roleType=role_type,
+                    sourceUrl=page_url,
+                    classification="verified_active",
+                    location=city,
+                    url=job_url,
+                    postedDate=today_iso,
+                )
+                if norm in records_by_norm:
+                    rec = records_by_norm[norm]
+                    if not any(j.url == job.url for j in rec.openings):
+                        rec.openings.append(job)
+                else:
+                    rec = StartupRecord(
+                        name=company,
+                        location=city,
+                        industry=industry,
+                        description=f"Instahyre listing: {title} ({city})",
+                        careersUrl=job_url,
+                        operatingStatus="verified_active",
+                        openings=[job],
+                        sourceUrls=[page_url, job_url],
+                    )
+                    rec.set_field_source("location", page_url, "third_party")
+                    records_by_norm[norm] = rec
+        except Exception as exc:
+            stat["failed"] += 1
+            logs.append(f"[instahyre:{page_url}] error: {exc}")
+
+    stat["extracted"] = len(records_by_norm)
+    logs.append(f"[instahyre] extracted {len(seen_urls)} NCR tech roles -> {len(records_by_norm)} companies")
+    metrics["instahyre"] = stat
+    return list(records_by_norm.values())

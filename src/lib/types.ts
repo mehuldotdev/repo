@@ -34,6 +34,8 @@ export const SOURCES_CATALOG = [
   { id: "gullyhire", label: "GullyHire (NCR Internships)" },
   { id: "wellfound", label: "Wellfound (NCR Startups & Interns)" },
   { id: "careerlift", label: "CareerLift (NCR & Remote Internships)" },
+  { id: "internshala", label: "Internshala (NCR Tech Interns & Freshers)" },
+  { id: "instahyre", label: "Instahyre (NCR Tech Roles)" },
 ] as const;
 
 export interface FundingEventItem {

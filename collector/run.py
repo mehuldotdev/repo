@@ -36,6 +36,8 @@ from sources_directories import (
     collect_growthlist,
     collect_gullyhire,
     collect_indian_startup_map,
+    collect_instahyre,
+    collect_internshala,
     collect_linkedin_jobs,
     collect_mantis,
     collect_unstop_jobs,
@@ -71,6 +73,8 @@ ALL_SOURCES = [
     "gullyhire",
     "wellfound",
     "careerlift",
+    "internshala",
+    "instahyre",
 ]
 
 
@@ -366,6 +370,16 @@ def main() -> None:
             if "careerlift" in sources:
                 raw_records.extend(
                     collect_careerlift(client, cities, args.query, logs, source_metrics)
+                )
+
+            if "internshala" in sources:
+                raw_records.extend(
+                    collect_internshala(client, cities, args.query, logs, source_metrics)
+                )
+
+            if "instahyre" in sources:
+                raw_records.extend(
+                    collect_instahyre(client, cities, args.query, logs, source_metrics)
                 )
 
             probe_restricted_sources(client, logs, source_metrics)

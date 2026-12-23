@@ -192,7 +192,11 @@ async function main() {
     const scannedBatch = await Promise.all(
       batch.map(async (op) => ({
         op,
-        targets: await discoverDeepOutreachTargets(op.startup.website, op.startup.careersUrl),
+        targets: await discoverDeepOutreachTargets(
+          op.startup.website,
+          op.startup.careersUrl,
+          op.startup.name
+        ),
       }))
     );
     for (const { op, targets } of scannedBatch) {

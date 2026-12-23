@@ -10,6 +10,8 @@ export const LIVE_JOB_SOURCES = [
   "gullyhire",
   "wellfound",
   "careerlift",
+  "internshala",
+  "instahyre",
 ];
 
 export async function runLiveJobsSync() {

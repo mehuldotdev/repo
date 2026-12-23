@@ -13,6 +13,8 @@ async function main() {
     "gullyhire",
     "wellfound",
     "careerlift",
+    "internshala",
+    "instahyre",
     "devsunite",
     "fundingwatcher",
     "mantis",

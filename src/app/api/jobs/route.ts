@@ -11,6 +11,8 @@ export const LIVE_JOB_SOURCES = [
   "gullyhire",
   "wellfound",
   "careerlift",
+  "internshala",
+  "instahyre",
 ];
 
 function splitCsv(val: string | null): string[] {
@@ -82,7 +84,11 @@ export async function GET(request: NextRequest) {
                   ? "wellfound.com"
                   : sourceFilter === "careerlift"
                     ? "carrerlift.in"
-                    : sourceFilter;
+                    : sourceFilter === "internshala"
+                      ? "internshala.com"
+                      : sourceFilter === "instahyre"
+                        ? "instahyre.com"
+                        : sourceFilter;
     where.AND = [
       ...(Array.isArray(where.AND) ? where.AND : []),
       {
