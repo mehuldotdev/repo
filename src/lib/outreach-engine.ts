@@ -363,6 +363,9 @@ export async function discoverDeepOutreachTargets(
     for (const q of queries) {
       const snippets = await searchWebSnippets(q, 6);
       for (const item of snippets) {
+        if (/scribd\.com|slideshare\.net|pdfcoffee\.|dokumen\.pub|coursehero\.com|studocu\.com/i.test(item.url || "")) {
+          continue;
+        }
         const blob = normalizeObfuscatedEmails(`${item.title} ${item.snippet}`);
         const matches = blob.match(EMAIL_REGEX) ?? [];
         for (const em of matches) {

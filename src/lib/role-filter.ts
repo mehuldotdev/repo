@@ -21,7 +21,7 @@ const INTERN_LEVEL_RE =
   /\b(intern|internship|interns|trainee|apprentice|apprenticeship|co\s*op|wintern)\b/i;
 
 const STRICT_SENIOR_RE =
-  /\b(senior|sr|staff|principal|lead|manager|director|vp|avp|head\s+of|architect|engineer\s*(?:ii|iii|iv|ll|lll|2|3|4)|sde\s*(?:ii|iii|ll|lll|2|3)|l[23]|level\s*[234])\b/i;
+  /\b(senior|sr|staff|principal|lead|manager|director|vp|avp|head\s+of|architect|(?:engineer|developer)\s*(?:ii|iii|iv|ll|lll|2|3|4)|sde\s*(?:ii|iii|ll|lll|2|3)|l[23]|level\s*[234])\b/i;
 
 const EXPERIENCED_TITLE_RE =
   /\b(executive|specialist|consultant|officer|l1)\b/i;
@@ -83,6 +83,16 @@ export function isStrictSoftwareInternRole(
   companyName?: string | null
 ): boolean {
   return isSoftwareRoleCore(rawTitle, companyName, true);
+}
+
+const BIG_MNC_COMPANY_RE =
+  /\b(microsoft|google|amazon|meta|apple|netflix|ibm|oracle|accenture|capgemini|tcs|tata\s+consultancy|infosys|wipro|hcl|cognizant|deloitte|ey|ernst\s*&\s*young|pwc|kpmg|cisco|adobe|salesforce|sap|siemens|bosch|ericsson|nokia|qualcomm|intel|nvidia|amd|paypal|uber|airbnb|goldman\s+sachs|jpmorgan|jp\s+morgan|morgan\s+stanley|bank\s+of\s+america|citibank|barclays|hsbc|mastercard|visa|american\s+express|amex|blackrock|mckinsey|bcg|bain|walmart|agoda|booking\.com|expedia|united\s+airlines|macquarie|ntt\s+data|tech\s+mahindra|ltimindtree|dxc|genpact|exl|wns|s&p\s+global|thomson\s+reuters|sony|samsung|lg\s+electronics|dell|hewlett|hpe|vmware|servicenow|workday|atlassian|snowflake|databricks|mongodb|cloudflare|shopify|dropbox|zoom|spotify|bytedance|reliance|airtel|hdfc|icici|axis\s+bank|kotak|infineon|stryker|marriott|boeing|honeywell|schneider|philips|mercedes|bmw|ford|toyota|honda|hyundai|maruti\s+suzuki|carelon|publicis|optum|unitedhealth|verizon|at&t|comcast|fidelity|wells\s+fargo|bny|natwest|ubs|credit\s+suisse|deutsche\s+bank|standard\s+chartered|jio|bajaj|birlasoft|mphasis|persistent|coforge|hexaware|globallogic|epam|thoughtworks|nagarro|fractal|mu\s+sigma|zs\s+associates|gartner|forrester|rockwell\s+automation|ust\s+global)\b/i;
+
+export function isBigMncCompany(companyName?: string | null): boolean {
+  if (!companyName) return false;
+  const trimmed = companyName.trim();
+  if (/^ust$/i.test(trimmed)) return true;
+  return BIG_MNC_COMPANY_RE.test(trimmed);
 }
 
 /**

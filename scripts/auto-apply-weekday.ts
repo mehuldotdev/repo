@@ -13,6 +13,7 @@ import { ensureDbConnected, prisma } from "../src/lib/prisma";
 import { getSearchApiUsage, hasSearchApiConfigured } from "../src/lib/search-api";
 import type { TailoredResumeData } from "../src/lib/resume-pdf";
 import {
+  isBigMncCompany,
   isEntryLevelOrInternSoftwareRole,
   isStrictSoftwareInternRole,
   OUTREACH_ELIGIBLE_ROLE_TYPES,
@@ -120,6 +121,7 @@ async function main() {
   const seenPicked = new Set<string>();
   const isCandidateEligible = (op: (typeof openings)[number]) => {
     if (seenPicked.has(op.startupId)) return false;
+    if (isBigMncCompany(op.startup.name)) return false;
     if (seenStartupType.has(`${op.startupId}::firm_application`)) {
       return false;
     }
@@ -392,6 +394,7 @@ async function main() {
     for (const app of readyToSend) {
       if (remaining <= 0) break;
       if (
+        isBigMncCompany(app.companyName) ||
         !isEntryLevelOrInternSoftwareRole(app.roleTitle, app.companyName) ||
         !classifyViableOutreachEmail(app.targetEmail)
       ) {
