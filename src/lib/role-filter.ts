@@ -21,7 +21,7 @@ const INTERN_LEVEL_RE =
   /\b(intern|internship|interns|trainee|apprentice|apprenticeship|co\s*op|wintern)\b/i;
 
 const STRICT_SENIOR_RE =
-  /\b(senior|sr|staff|principal|lead|manager|director|vp|avp|head\s+of|architect|engineer\s*(?:ii|iii|iv|2|3|4)|sde\s*(?:ii|iii|2|3)|l[23]|level\s*[234])\b/i;
+  /\b(senior|sr|staff|principal|lead|manager|director|vp|avp|head\s+of|architect|engineer\s*(?:ii|iii|iv|ll|lll|2|3|4)|sde\s*(?:ii|iii|ll|lll|2|3)|l[23]|level\s*[234])\b/i;
 
 const EXPERIENCED_TITLE_RE =
   /\b(executive|specialist|consultant|officer|l1)\b/i;
