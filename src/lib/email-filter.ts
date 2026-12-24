@@ -92,8 +92,6 @@ const REJECT_LOCAL_PREFIXES = [
   "gro",
   // Generic / Legal / Admin
   "info",
-  "contact",
-  "contactus",
   "enquiry",
   "enquiries",
   "inquiry",
@@ -253,6 +251,22 @@ function isVerifiedHrSegment(seg: string): boolean {
   return false;
 }
 
+const EARLY_STAGE_FALLBACK_LOCALS = new Set([
+  "founders",
+  "founder",
+  "cofounder",
+  "ceo",
+  "cto",
+  "coo",
+  "hello",
+  "hey",
+  "hi",
+  "team",
+  "connect",
+  "contact",
+  "contactus",
+]);
+
 function isVerifiedHrLocal(normalizedLocal: string): boolean {
   const segments = normalizedLocal.split(/[._+-]+/).filter(Boolean);
   return segments.some((seg) => isVerifiedHrSegment(seg));
@@ -300,6 +314,11 @@ export function classifyViableOutreachEmail(raw: string): ClassifiedEmail | null
 
   if (isVerifiedHrLocal(normalizedLocal)) {
     return { email: em, category: "hiring_hr", priority: 1 };
+  }
+
+  // Priority-2 fallback strictly for non-MNC startups with no public HR inbox
+  if (EARLY_STAGE_FALLBACK_LOCALS.has(normalizedLocal)) {
+    return { email: em, category: "general_startup", priority: 2 };
   }
 
   return null;

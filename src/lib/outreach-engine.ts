@@ -330,7 +330,7 @@ export async function discoverDeepOutreachTargets(
   };
 
   let result = await resolveTargetsFromFound();
-  if (!result.firmTarget) {
+  if (result.firmTarget?.classified.category !== "hiring_hr") {
     // Check www. fallback + common HR/careers subdomains directly (no CAPTCHA-gated search engines)
     const rootDomain = host.toLowerCase().replace(/^www\./, "");
     const subdomainUrls = [
@@ -352,7 +352,7 @@ export async function discoverDeepOutreachTargets(
       result = await resolveTargetsFromFound();
     }
   }
-  if (!result.firmTarget && hasSearchApiConfigured() && companyName?.trim()) {
+  if (result.firmTarget?.classified.category !== "hiring_hr" && hasSearchApiConfigured() && companyName?.trim()) {
     const rootDomain = host.toLowerCase().replace(/^www\./, "");
     const cleanName = companyName.replace(/\b(private|limited|pvt|ltd|llp|inc)\b\.?/gi, "").trim();
     const queries = [
