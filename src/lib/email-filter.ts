@@ -1,3 +1,5 @@
+import dns from "node:dns";
+
 export type ViableEmailCategory =
   | "hiring_hr"
   | "founder_named"
@@ -7,6 +9,35 @@ export interface ClassifiedEmail {
   email: string;
   category: ViableEmailCategory;
   priority: number;
+}
+
+const BLOCKED_EXACT_EMAILS = new Set([
+  "careers@ritual.com",
+  "dprequestpoland.pl@capgemini.com",
+  "carelonprivacy@carelon.com",
+  "wealthmanagement@bankofamerica.com",
+  "obd@gomechanic.in",
+  "career@accenture.com",
+  "recruiting@jobs.microsoft.com",
+  "hr_delhi@aihifusion.com",
+]);
+
+const BAD_MX_RE =
+  /(^|\.)(localhost|invalid|example|test)$|0\.0\.0\.0|127\.0\.0\.1|nullmx|parked|suspend|expired|sinkhole|blackhole|no-?mail|disabled/i;
+
+export async function hasDeliverableMx(email: string): Promise<boolean> {
+  const dom = email.split("@", 2)[1]?.trim().toLowerCase();
+  if (!dom || !dom.includes(".")) return false;
+  try {
+    const records = await dns.promises.resolveMx(dom);
+    if (!Array.isArray(records) || records.length === 0) return false;
+    return records.some((r) => {
+      const ex = (r.exchange ?? "").trim().replace(/\.$/, "");
+      return ex.length > 0 && !BAD_MX_RE.test(ex);
+    });
+  } catch {
+    return false;
+  }
 }
 
 const REJECT_DOMAINS = new Set([
@@ -295,6 +326,7 @@ export function classifyViableOutreachEmail(raw: string): ClassifiedEmail | null
   const [local] = em.split("@", 2);
   const normalizedLocal = local.replace(/[^a-z0-9._+-]/g, "");
 
+  if (BLOCKED_EXACT_EMAILS.has(em)) return null;
   if (REJECT_EXACT_LOCALS.has(normalizedLocal)) return null;
 
   for (const sub of REJECT_LOCAL_SUBSTRINGS) {

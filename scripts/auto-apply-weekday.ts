@@ -1,5 +1,8 @@
 import { Prisma } from "@prisma/client";
-import { classifyViableOutreachEmail } from "../src/lib/email-filter";
+import {
+  classifyViableOutreachEmail,
+  hasDeliverableMx,
+} from "../src/lib/email-filter";
 import {
   renderTailoredResumePdf,
   sendOutreachEmail,
@@ -396,7 +399,8 @@ async function main() {
       if (
         isBigMncCompany(app.companyName) ||
         !isEntryLevelOrInternSoftwareRole(app.roleTitle, app.companyName) ||
-        !classifyViableOutreachEmail(app.targetEmail)
+        !classifyViableOutreachEmail(app.targetEmail) ||
+        !(await hasDeliverableMx(app.targetEmail))
       ) {
         await prisma.outreachApplication.update({
           where: { id: app.id },
@@ -468,6 +472,7 @@ async function main() {
       if (followUpRemaining <= 0 || dryRunFollowUps >= followUpRemaining) break;
       if (!isEntryLevelOrInternSoftwareRole(app.roleTitle, app.companyName)) continue;
       if (!classifyViableOutreachEmail(app.targetEmail)) continue;
+      if (!(await hasDeliverableMx(app.targetEmail))) continue;
       const followSubject = `Re: ${app.coverSubject}`;
       const followBody = [
         `Hi ${app.companyName} team,`,

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import nodemailer from "nodemailer";
-import { classifyViableOutreachEmail } from "@/lib/email-filter";
+import { classifyViableOutreachEmail, hasDeliverableMx } from "@/lib/email-filter";
 import {
   buildResumeHtml,
   type ProfileHeader,
@@ -90,6 +90,11 @@ export async function sendOutreachEmail(params: {
   if (!viable) {
     throw new Error(
       `Blocked non-viable email (${params.to}): sales, support, or generic contact addresses are disallowed.`
+    );
+  }
+  if (!(await hasDeliverableMx(viable.email))) {
+    throw new Error(
+      `Blocked undeliverable email (${viable.email}): missing, null, or disabled MX records.`
     );
   }
 

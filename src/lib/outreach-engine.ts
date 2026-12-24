@@ -1,6 +1,6 @@
-import dns from "node:dns";
 import type { MasterProfile } from "@prisma/client";
 import {
+  hasDeliverableMx,
   pickBestViableEmails,
   type ClassifiedEmail,
 } from "@/lib/email-filter";
@@ -71,14 +71,7 @@ function asExperience(val: unknown): ResumeExperience[] {
 }
 
 async function hasValidMxRecord(email: string): Promise<boolean> {
-  const domain = email.split("@", 2)[1];
-  if (!domain) return false;
-  try {
-    const records = await dns.promises.resolveMx(domain);
-    return Array.isArray(records) && records.length > 0;
-  } catch {
-    return false;
-  }
+  return hasDeliverableMx(email);
 }
 
 function isCompanyDomainMatch(email: string, companyHost: string): boolean {
