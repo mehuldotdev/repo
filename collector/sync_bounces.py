@@ -1,0 +1,90 @@
+"""Read-only Gmail IMAP scanner that outputs bounced recipient addresses as JSON.
+
+Uses SELECT readonly=True and BODY.PEEK[] so mailbox read/unread state is never altered.
+"""
+
+from __future__ import annotations
+
+import datetime
+import email
+import imaplib
+import json
+import os
+import re
+import sys
+
+
+FINAL_RECIPIENT_RE = re.compile(
+    r"(?:Final-Recipient|Original-Recipient|X-Failed-Recipients)[:\s]*(?:rfc822;\s*)?"
+    r"([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})",
+    re.IGNORECASE,
+)
+PHRASE_RE = re.compile(
+    r"(?:wasn't delivered to|could not be delivered to|Message blocked.{0,80}?to|"
+    r"Address not found[^a-zA-Z0-9@]{0,30})"
+    r"\s*([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def fetch_bounced_emails(days: int = 14) -> list[str]:
+    user = (os.environ.get("GMAIL_USER") or "").strip()
+    pw = (os.environ.get("GMAIL_APP_PASSWORD") or "").replace(" ", "").strip()
+    if not user or not pw:
+        return []
+
+    bounced: set[str] = set()
+    since = (datetime.date.today() - datetime.timedelta(days=days)).strftime("%d-%b-%Y")
+    mailbox = imaplib.IMAP4_SSL("imap.gmail.com", 993, timeout=15)
+    try:
+        mailbox.login(user, pw)
+        mailbox.select("INBOX", readonly=True)
+        typ, data = mailbox.search(None, f'(SINCE {since} FROM "mailer-daemon")')
+        if typ != "OK" or not data or not data[0]:
+            return []
+        for mid in data[0].split():
+            ftyp, msg_data = mailbox.fetch(mid, "(BODY.PEEK[])")
+            if ftyp != "OK" or not msg_data or not isinstance(msg_data[0], tuple):
+                continue
+            msg = email.message_from_bytes(msg_data[0][1])
+            body = ""
+            if msg.is_multipart():
+                for part in msg.walk():
+                    ct = part.get_content_type()
+                    if ct in ("text/plain", "message/delivery-status", "text/rfc822-headers"):
+                        payload = part.get_payload(decode=True)
+                        if payload:
+                            body += payload.decode("utf-8", "ignore") + "\n"
+                        elif ct == "message/delivery-status":
+                            body += str(part.get_payload()) + "\n"
+            else:
+                payload = msg.get_payload(decode=True)
+                if payload:
+                    body = payload.decode("utf-8", "ignore")
+
+            for pattern in (FINAL_RECIPIENT_RE, PHRASE_RE):
+                for match in pattern.finditer(body):
+                    addr = match.group(1).strip().lower()
+                    if addr and addr != user.lower():
+                        bounced.add(addr)
+    finally:
+        try:
+            mailbox.logout()
+        except Exception:
+            pass
+
+    return sorted(bounced)
+
+
+def main() -> None:
+    days = int(os.environ.get("BOUNCE_LOOKBACK_DAYS") or "14")
+    try:
+        bounced = fetch_bounced_emails(days=days)
+    except Exception as exc:
+        print(json.dumps({"bounced": [], "error": str(exc)[:200]}))
+        sys.exit(0)
+    print(json.dumps({"bounced": bounced}))
+
+
+if __name__ == "__main__":
+    main()

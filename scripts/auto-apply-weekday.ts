@@ -1,3 +1,6 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import { Prisma } from "@prisma/client";
 import {
   classifyViableOutreachEmail,
@@ -49,6 +52,51 @@ function getIstClock(): { isWeekday: boolean; hour: number; startOfDayUtc: Date 
   };
 }
 
+async function syncGmailBounces(): Promise<number> {
+  if (!process.env.GMAIL_USER?.trim() || !process.env.GMAIL_APP_PASSWORD?.trim()) {
+    return 0;
+  }
+  const scriptPath = path.resolve("collector", "sync_bounces.py");
+  if (!fs.existsSync(scriptPath)) return 0;
+  const venvPy = path.resolve("collector", ".venv", "bin", "python");
+  const pyExe = fs.existsSync(venvPy) ? venvPy : "python3";
+  try {
+    const raw = execFileSync(pyExe, [scriptPath], {
+      encoding: "utf-8",
+      timeout: 60_000,
+      env: process.env,
+    }).trim();
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw) as { bounced?: string[]; error?: string };
+    if (parsed.error) {
+      console.warn(`Bounce sync warning: ${parsed.error}`);
+      return 0;
+    }
+    const bounced = Array.isArray(parsed.bounced)
+      ? parsed.bounced.map((e) => String(e).toLowerCase().trim()).filter(Boolean)
+      : [];
+    if (bounced.length === 0) return 0;
+
+    const cleared = await prisma.outreachApplication.updateMany({
+      where: { targetEmail: { in: bounced }, followUpAt: { not: null } },
+      data: { followUpAt: null },
+    });
+    const skipped = await prisma.outreachApplication.updateMany({
+      where: { targetEmail: { in: bounced }, status: "queued" },
+      data: { status: "skipped" },
+    });
+    if (cleared.count > 0 || skipped.count > 0) {
+      console.log(
+        `Bounce sync: detected ${bounced.length} bounced address(es) -> cleared ${cleared.count} follow-up(s), skipped ${skipped.count} queued row(s).`
+      );
+    }
+    return cleared.count + skipped.count;
+  } catch (err) {
+    console.warn("Bounce sync skipped:", err instanceof Error ? err.message : err);
+    return 0;
+  }
+}
+
 async function main() {
   const ist = getIstClock();
   if (!ist.isWeekday && process.env.FORCE_WEEKEND !== "true") {
@@ -65,6 +113,7 @@ async function main() {
   }
 
   await ensureDbConnected();
+  await syncGmailBounces();
 
   const profile = await prisma.masterProfile.findUnique({
     where: { id: "default" },

@@ -20,6 +20,27 @@ const BLOCKED_EXACT_EMAILS = new Set([
   "career@accenture.com",
   "recruiting@jobs.microsoft.com",
   "hr_delhi@aihifusion.com",
+  // Confirmed mailer-daemon bounces (Address not found / Message blocked)
+  "hr@sol9x.com",
+  "hello@codestore.in",
+  "hello@zeroforg.com",
+  "careers@isourse.com",
+  "hello@growthgear.in",
+  "careers@stairdata.com",
+  "careers@artikate.com",
+  "hr@sankar.com",
+  "careers@eveo.in",
+  "jobs@iion.io",
+  "careers@appzime.com",
+  "careers@openmind.in",
+  "career@aitouch.in",
+  "careers@trademo.com",
+  "careers@heymarvin.com",
+  "careers@icustomer.ai",
+  "careers@ophtechnics.com",
+  "contact@revnzo.com",
+  "hello@merakilabs.com",
+  "contactus@cognecto.com",
 ]);
 
 const BAD_MX_RE =
