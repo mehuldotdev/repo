@@ -43,6 +43,22 @@ const BLOCKED_EXACT_EMAILS = new Set([
   "contactus@cognecto.com",
 ]);
 
+const runtimeDeprecatedEmails = new Set<string>();
+
+export function registerDeprecatedEmails(emails: Iterable<string>): void {
+  for (const raw of emails) {
+    const em = raw.trim().toLowerCase();
+    if (em && em.includes("@")) {
+      runtimeDeprecatedEmails.add(em);
+    }
+  }
+}
+
+export function isEmailDeprecated(raw: string): boolean {
+  const em = raw.trim().toLowerCase();
+  return BLOCKED_EXACT_EMAILS.has(em) || runtimeDeprecatedEmails.has(em);
+}
+
 const BAD_MX_RE =
   /(^|\.)(localhost|invalid|example|test)$|0\.0\.0\.0|127\.0\.0\.1|nullmx|parked|suspend|expired|sinkhole|blackhole|no-?mail|disabled/i;
 
@@ -347,7 +363,7 @@ export function classifyViableOutreachEmail(raw: string): ClassifiedEmail | null
   const [local] = em.split("@", 2);
   const normalizedLocal = local.replace(/[^a-z0-9._+-]/g, "");
 
-  if (BLOCKED_EXACT_EMAILS.has(em)) return null;
+  if (isEmailDeprecated(em)) return null;
   if (REJECT_EXACT_LOCALS.has(normalizedLocal)) return null;
 
   for (const sub of REJECT_LOCAL_SUBSTRINGS) {

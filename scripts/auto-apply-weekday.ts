@@ -3,6 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { Prisma } from "@prisma/client";
 import {
+  deprecateBlockedEmails,
+  loadDeprecatedEmails,
+  sweepAndDeprecateInvalidQueued,
+} from "../src/lib/email-deprecation";
+import {
   classifyViableOutreachEmail,
   hasDeliverableMx,
 } from "../src/lib/email-filter";
@@ -77,20 +82,13 @@ async function syncGmailBounces(): Promise<number> {
       : [];
     if (bounced.length === 0) return 0;
 
-    const cleared = await prisma.outreachApplication.updateMany({
-      where: { targetEmail: { in: bounced }, followUpAt: { not: null } },
-      data: { followUpAt: null },
-    });
-    const skipped = await prisma.outreachApplication.updateMany({
-      where: { targetEmail: { in: bounced }, status: "queued" },
-      data: { status: "skipped" },
-    });
-    if (cleared.count > 0 || skipped.count > 0) {
+    const res = await deprecateBlockedEmails(bounced);
+    if (res.deprecated > 0 || res.clearedFollowUps > 0 || res.skippedQueued > 0) {
       console.log(
-        `Bounce sync: detected ${bounced.length} bounced address(es) -> cleared ${cleared.count} follow-up(s), skipped ${skipped.count} queued row(s).`
+        `Bounce sync: detected ${bounced.length} bounced address(es) -> deprecated ${res.deprecated}, cleared ${res.clearedFollowUps} follow-up(s), skipped ${res.skippedQueued} queued row(s).`
       );
     }
-    return cleared.count + skipped.count;
+    return res.deprecated + res.clearedFollowUps + res.skippedQueued;
   } catch (err) {
     console.warn("Bounce sync skipped:", err instanceof Error ? err.message : err);
     return 0;
@@ -113,7 +111,13 @@ async function main() {
   }
 
   await ensureDbConnected();
+  const knownDeprecated = await loadDeprecatedEmails();
+  console.log(`Loaded ${knownDeprecated.size} permanently deprecated email(s) into primary blocklist.`);
   await syncGmailBounces();
+  const swept = await sweepAndDeprecateInvalidQueued();
+  if (swept > 0) {
+    console.log(`Proactively deprecated/skipped ${swept} invalid queued row(s) before discovery.`);
+  }
 
   const profile = await prisma.masterProfile.findUnique({
     where: { id: "default" },
