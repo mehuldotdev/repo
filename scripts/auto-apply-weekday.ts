@@ -833,15 +833,27 @@ async function main() {
   console.log(`Weekday outreach completed. Sent ${sentCount} new applications.`);
 
   // 4. Send polite 4-day follow-ups using separate FOLLOWUP_DAILY_CAP (default 8/day)
+  // Prioritize manual/portal applications scheduled for a specific day ahead of cold backlog.
   if (followUpRemaining > 0) {
-    const dueFollowUps = await prisma.outreachApplication.findMany({
+    const now = new Date();
+    const manualDueFollowUps = await prisma.outreachApplication.findMany({
       where: {
         status: "sent",
-        followUpAt: { lte: new Date() },
+        followUpAt: { lte: now },
+        matchReasons: { has: "portal_applied_manual" },
+      },
+      orderBy: { followUpAt: "asc" },
+    });
+    const generalDueFollowUps = await prisma.outreachApplication.findMany({
+      where: {
+        status: "sent",
+        followUpAt: { lte: now },
+        NOT: { matchReasons: { has: "portal_applied_manual" } },
       },
       orderBy: { followUpAt: "asc" },
       take: Math.max(followUpRemaining * 4, 32),
     });
+    const dueFollowUps = [...manualDueFollowUps, ...generalDueFollowUps];
 
     let followUpsSent = 0;
     let dryRunFollowUps = 0;
