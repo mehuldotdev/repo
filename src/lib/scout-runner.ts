@@ -291,8 +291,19 @@ export async function executeScoutRun(rawParams: Partial<ScoutParams>) {
       outFile
     );
 
-    // Wake Neon serverless connection after long Python run and preload existing startups
-    const existingAll = await withNeonRetry(() => prisma.startup.findMany());
+    // Wake Neon serverless connection after long Python run and preload only matching startups
+    // (avoids transferring the full Startup table on every run).
+    const candidateNorms = uniqueStrings(output.startups.map((s) => s.normalizedName));
+    const candidateDomains = uniqueStrings(output.startups.map((s) => s.domain));
+    const candidateCins = uniqueStrings(output.startups.map((s) => s.cin));
+    const lookupOr: Prisma.StartupWhereInput[] = [];
+    if (candidateNorms.length > 0) lookupOr.push({ normalizedName: { in: candidateNorms } });
+    if (candidateDomains.length > 0) lookupOr.push({ domain: { in: candidateDomains } });
+    if (candidateCins.length > 0) lookupOr.push({ cin: { in: candidateCins } });
+    const existingAll =
+      lookupOr.length > 0
+        ? await withNeonRetry(() => prisma.startup.findMany({ where: { OR: lookupOr } }))
+        : [];
     const byNorm = new Map(existingAll.map((s) => [s.normalizedName, s]));
     const byDomain = new Map(
       existingAll.filter((s) => s.domain).map((s) => [s.domain as string, s])

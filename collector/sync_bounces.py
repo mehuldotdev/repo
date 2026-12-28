@@ -20,11 +20,13 @@ FINAL_RECIPIENT_RE = re.compile(
     re.IGNORECASE,
 )
 PHRASE_RE = re.compile(
-    r"(?:wasn't delivered to|could not be delivered to|Message blocked.{0,80}?to|"
+    r"(?:wasn't delivered to|could not be delivered to|couldn't be delivered(?:\s+to)?|"
+    r"Microsoft 365 group|Message blocked.{0,80}?to|"
     r"Address not found[^a-zA-Z0-9@]{0,30})"
     r"\s*([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})",
     re.IGNORECASE | re.DOTALL,
 )
+SYSTEM_SENDER_PREFIXES = ("postmaster@", "mailer-daemon@")
 
 
 def fetch_bounced_emails(days: int = 14) -> list[str]:
@@ -39,10 +41,18 @@ def fetch_bounced_emails(days: int = 14) -> list[str]:
     try:
         mailbox.login(user, pw)
         mailbox.select("INBOX", readonly=True)
-        typ, data = mailbox.search(None, f'(SINCE {since} FROM "mailer-daemon")')
-        if typ != "OK" or not data or not data[0]:
+        msg_ids: set[bytes] = set()
+        for criteria in (
+            f'(SINCE {since} FROM "mailer-daemon")',
+            f'(SINCE {since} FROM "postmaster")',
+            f'(SINCE {since} SUBJECT "Undeliverable")',
+        ):
+            typ, data = mailbox.search(None, criteria)
+            if typ == "OK" and data and data[0]:
+                msg_ids.update(data[0].split())
+        if not msg_ids:
             return []
-        for mid in data[0].split():
+        for mid in sorted(msg_ids):
             ftyp, msg_data = mailbox.fetch(mid, "(BODY.PEEK[])")
             if ftyp != "OK" or not msg_data or not isinstance(msg_data[0], tuple):
                 continue
@@ -65,7 +75,11 @@ def fetch_bounced_emails(days: int = 14) -> list[str]:
             for pattern in (FINAL_RECIPIENT_RE, PHRASE_RE):
                 for match in pattern.finditer(body):
                     addr = match.group(1).strip().lower()
-                    if addr and addr != user.lower():
+                    if (
+                        addr
+                        and addr != user.lower()
+                        and not addr.startswith(SYSTEM_SENDER_PREFIXES)
+                    ):
                         bounced.add(addr)
     finally:
         try:
