@@ -48,3 +48,4 @@ collector/__pycache__/
 # local Google Form pre-filler state (keep PII out of public repo)
 form-facts.local.json
 .prefilled-forms/
+.playwright-google-profile/

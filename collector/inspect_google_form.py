@@ -9,12 +9,16 @@ Never bypasses authentication or anti-bot gates.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 from playwright.sync_api import sync_playwright
+
+DEFAULT_PROFILE_DIR = str(Path(__file__).resolve().parent.parent / ".playwright-google-profile")
 
 ITEM_TYPES = {
     0: "short_text",
@@ -53,17 +57,56 @@ def extract_form_view_base(final_url: str) -> str:
     return f"{parsed.scheme}://{parsed.netloc}{path}"
 
 
-def inspect_form(raw_url: str) -> dict[str, Any]:
+def setup_login(profile_dir: str) -> dict[str, Any]:
+    os.makedirs(profile_dir, exist_ok=True)
+    with sync_playwright() as p:
+        context = p.chromium.launch_persistent_context(
+            user_data_dir=profile_dir,
+            headless=False,
+        )
+        try:
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto("https://accounts.google.com/", wait_until="domcontentloaded", timeout=30000)
+            print(
+                "Sign into Google manually in the Chromium window (handles 2FA/passkeys).\n"
+                "Once signed in, return here and press Enter to save the local profile...",
+                file=sys.stderr,
+                flush=True,
+            )
+            try:
+                input()
+            except EOFError:
+                pass
+        finally:
+            context.close()
+    return {"status": "ok", "mode": "setup_login", "profileDir": profile_dir}
+
+
+def inspect_form(
+    raw_url: str,
+    use_login_profile: bool = False,
+    profile_dir: str = DEFAULT_PROFILE_DIR,
+) -> dict[str, Any]:
     url = normalize_view_url(raw_url)
     parsed_in = urlparse(url)
     host = (parsed_in.netloc or "").lower()
     if not ("forms.gle" in host or ("docs.google.com" in host and "/forms/" in parsed_in.path)):
         return {"status": "error", "reason": "Not a Google Forms URL", "url": url}
 
+    using_persistent = use_login_profile and os.path.isdir(profile_dir)
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        browser = None
+        context = None
         try:
-            page = browser.new_page()
+            if using_persistent:
+                context = p.chromium.launch_persistent_context(
+                    user_data_dir=profile_dir,
+                    headless=True,
+                )
+                page = context.pages[0] if context.pages else context.new_page()
+            else:
+                browser = p.chromium.launch(headless=True)
+                page = browser.new_page()
             page.goto(url, wait_until="domcontentloaded", timeout=30000)
             try:
                 page.wait_for_load_state("networkidle", timeout=8000)
@@ -76,9 +119,14 @@ def inspect_form(raw_url: str) -> dict[str, Any]:
             body_low = body_text.lower()
 
             if "accounts.google.com" in final_host or "servicelogin" in final_url.lower():
+                hint = (
+                    "Saved profile session may have expired — rerun: npm run form:prefill -- --setup-login"
+                    if using_persistent
+                    else "Run once to sign in interactively: npm run form:prefill -- --setup-login"
+                )
                 return {
                     "status": "blocked_login",
-                    "reason": "Form requires Google sign-in before questions can be viewed.",
+                    "reason": f"Form requires Google sign-in before questions can be viewed. {hint}",
                     "url": final_url,
                 }
             if "no longer accepting responses" in body_low:
@@ -193,6 +241,7 @@ def inspect_form(raw_url: str) -> dict[str, Any]:
                 "viewUrl": extract_form_view_base(final_url),
                 "title": form_title,
                 "description": description,
+                "usedLoginProfile": using_persistent,
                 "requiresSignIn": "sign in to google to save your progress" in body_low
                 or requires_file_upload,
                 "requiresFileUpload": requires_file_upload,
@@ -200,17 +249,54 @@ def inspect_form(raw_url: str) -> dict[str, Any]:
                 "fields": fields,
             }
         finally:
-            browser.close()
+            if context is not None:
+                context.close()
+            if browser is not None:
+                browser.close()
 
 
 def main() -> None:
-    if len(sys.argv) < 2:
-        emit({"status": "error", "reason": "Usage: inspect_google_form.py <url>"})
+    args = sys.argv[1:]
+    if not args:
+        emit(
+            {
+                "status": "error",
+                "reason": "Usage: inspect_google_form.py <url> [--login-profile] | --setup-login [--profile-dir <path>]",
+            }
+        )
         sys.exit(1)
+
+    profile_dir = DEFAULT_PROFILE_DIR
+    if "--profile-dir" in args:
+        idx = args.index("--profile-dir")
+        if idx + 1 < len(args):
+            profile_dir = args[idx + 1]
+
+    if "--setup-login" in args:
+        try:
+            emit(setup_login(profile_dir))
+        except Exception as exc:
+            emit({"status": "error", "reason": str(exc)[:400]})
+            sys.exit(1)
+        return
+
+    use_login_profile = "--login-profile" in args
+    url = next(
+        (
+            a
+            for a in args
+            if not a.startswith("--") and a != profile_dir
+        ),
+        "",
+    )
+    if not url:
+        emit({"status": "error", "reason": "Missing Google Form URL."})
+        sys.exit(1)
+
     try:
-        emit(inspect_form(sys.argv[1]))
+        emit(inspect_form(url, use_login_profile=use_login_profile, profile_dir=profile_dir))
     except Exception as exc:
-        emit({"status": "error", "reason": str(exc)[:400], "url": sys.argv[1]})
+        emit({"status": "error", "reason": str(exc)[:400], "url": url})
         sys.exit(1)
 
 

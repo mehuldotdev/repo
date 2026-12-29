@@ -3,8 +3,9 @@
  * Google Form Pre-Filler for NCR Startup Scout.
  *
  * Usage:
- *   npm run form:prefill -- <google_form_url> [--open] [--company "Acme"] [--role "AI Intern"]
- *   npm run form:prefill -- --scan-db [--open]
+ *   npm run form:prefill -- --setup-login   (one-time manual Google sign-in into gitignored profile)
+ *   npm run form:prefill -- <google_form_url> [--open] [--login-profile] [--company "Acme"] [--role "AI Intern"]
+ *   npm run form:prefill -- --scan-db [--open] [--login-profile]
  *   npm run form:prefill -- --mark-done <google_form_url> --company "Acme" --role "AI Intern"
  *
  * Design rules:
@@ -91,6 +92,7 @@ interface AnswerDecision {
 
 const OUT_DIR = path.resolve(".prefilled-forms");
 const FACTS_PATH = path.resolve("form-facts.local.json");
+const LOGIN_PROFILE_DIR = path.resolve(".playwright-google-profile");
 
 function loadFacts(): FormFacts {
   if (!fs.existsSync(FACTS_PATH)) return {};
@@ -116,12 +118,28 @@ function stripDashes(text: string): string {
   return text.replace(/\s*[–—-]+\s*/g, ", ").replace(/,\s*,/g, ",").trim();
 }
 
-function inspectGoogleForm(url: string): InspectResult {
+function runSetupLogin() {
   const scriptPath = path.resolve("collector", "inspect_google_form.py");
   const venvPy = path.resolve("collector", ".venv", "bin", "python");
   const pyExe = fs.existsSync(venvPy) ? venvPy : "python3";
+  const res = spawnSync(pyExe, [scriptPath, "--setup-login", "--profile-dir", LOGIN_PROFILE_DIR], {
+    stdio: "inherit",
+  });
+  if (res.status !== 0) {
+    process.exit(res.status ?? 1);
+  }
+}
+
+function inspectGoogleForm(url: string, useLoginProfile: boolean): InspectResult {
+  const scriptPath = path.resolve("collector", "inspect_google_form.py");
+  const venvPy = path.resolve("collector", ".venv", "bin", "python");
+  const pyExe = fs.existsSync(venvPy) ? venvPy : "python3";
+  const cmdArgs = [scriptPath, url];
+  if (useLoginProfile) {
+    cmdArgs.push("--login-profile", "--profile-dir", LOGIN_PROFILE_DIR);
+  }
   try {
-    const out = execFileSync(pyExe, [scriptPath, url], {
+    const out = execFileSync(pyExe, cmdArgs, {
       encoding: "utf-8",
       timeout: 60_000,
     }).trim();
@@ -387,10 +405,10 @@ async function processFormUrl(
   url: string,
   profile: MasterProfile,
   facts: FormFacts,
-  opts: { open: boolean; company?: string; role?: string }
+  opts: { open: boolean; useLoginProfile: boolean; company?: string; role?: string }
 ) {
   console.log(`\nInspecting Google Form: ${url}`);
-  const inspected = inspectGoogleForm(url);
+  const inspected = inspectGoogleForm(url, opts.useLoginProfile);
   if (inspected.status !== "ok" || !inspected.viewUrl || !inspected.fields) {
     console.log(`Status: ${inspected.status} — ${inspected.reason ?? "Unknown error"}`);
     if (inspected.url) console.log(`URL: ${inspected.url}`);
@@ -563,10 +581,18 @@ async function main() {
   loadDotEnv();
   const args = process.argv.slice(2);
   const open = args.includes("--open");
+  const setupLogin = args.includes("--setup-login");
+  const useLoginProfile =
+    args.includes("--login-profile") || fs.existsSync(LOGIN_PROFILE_DIR);
   const scanDb = args.includes("--scan-db");
   const markDoneUrl = getFlag(args, "--mark-done");
   const company = getFlag(args, "--company");
   const role = getFlag(args, "--role");
+
+  if (setupLogin) {
+    runSetupLogin();
+    return;
+  }
 
   await ensureDbConnected();
   if (markDoneUrl) {
@@ -624,6 +650,7 @@ async function main() {
     for (const j of todo) {
       await processFormUrl(j.url!, profile, facts, {
         open,
+        useLoginProfile,
         company: j.startup.name,
         role: j.title,
       });
@@ -633,10 +660,12 @@ async function main() {
 
   const directUrl = args.find((a) => a.startsWith("http") || a.includes("forms.gle") || a.includes("docs.google.com/forms"));
   if (!directUrl) {
-    console.error('Usage: npm run form:prefill -- <google_form_url> [--open] | --scan-db [--open] | --mark-done <url> --company "Name" --role "Title"');
+    console.error(
+      'Usage: npm run form:prefill -- --setup-login | <google_form_url> [--open] [--login-profile] | --scan-db [--open] | --mark-done <url> --company "Name" --role "Title"'
+    );
     process.exit(1);
   }
-  await processFormUrl(directUrl, profile, facts, { open, company, role });
+  await processFormUrl(directUrl, profile, facts, { open, useLoginProfile, company, role });
 }
 
 main()
