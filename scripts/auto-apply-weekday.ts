@@ -669,9 +669,9 @@ async function main() {
       .sort(
         (a, b) =>
           Number(isStrictSoftwareInternRole(b.roleTitle, b.companyName)) -
-            Number(isStrictSoftwareInternRole(a.roleTitle, a.companyName)) ||
+          Number(isStrictSoftwareInternRole(a.roleTitle, a.companyName)) ||
           Number(/linkedin\.com|wellfound\.com/i.test(b.applyUrl)) -
-            Number(/linkedin\.com|wellfound\.com/i.test(a.applyUrl))
+          Number(/linkedin\.com|wellfound\.com/i.test(a.applyUrl))
       )
       .slice(0, 15);
     console.log(`--- Manual Careers-Page Apply List (top ${prioritizedManual.length} of ${manualApplyList.length}) ---`);
@@ -737,16 +737,54 @@ async function main() {
         status: "queued",
         matchScore: { gte: MIN_MATCH_SCORE },
       },
-      orderBy: [{ matchScore: "desc" }, { createdAt: "asc" }],
-      take: Math.max(remaining * 6, 150),
+      include: {
+        startup: {
+          select: { fundingDate: true },
+        },
+      },
+      orderBy: [{ createdAt: "desc" }, { matchScore: "desc" }],
+      take: Math.max(remaining * 6, 300),
     });
 
-    // Prioritize hiring_hr -> founders/cto/ceo -> team/hello -> generic contact, then matchScore DESC
-    const rankCompare = (a: (typeof rawReady)[number], b: (typeof rawReady)[number]) =>
-      getEmailPriorityRank(a.emailCategory, a.targetEmail) -
-        getEmailPriorityRank(b.emailCategory, b.targetEmail) ||
-      b.matchScore - a.matchScore ||
-      a.createdAt.getTime() - b.createdAt.getTime();
+    const jobIds = [
+      ...new Set(rawReady.map((a) => a.jobOpeningId).filter((id): id is string => Boolean(id))),
+    ];
+    const linkedJobs =
+      jobIds.length > 0
+        ? await prisma.jobOpening.findMany({
+            where: { id: { in: jobIds } },
+            select: { id: true, postedDate: true, discoveredAt: true },
+          })
+        : [];
+    const jobDateMap = new Map(linkedJobs.map((j) => [j.id, j]));
+
+    const getPostDate = (app: (typeof rawReady)[number]): Date => {
+      if (app.jobOpeningId) {
+        const job = jobDateMap.get(app.jobOpeningId);
+        if (job) return job.postedDate ?? job.discoveredAt;
+      }
+      if (app.matchReasons.includes(FUNDED_COLD_TAG) && app.startup?.fundingDate) {
+        return app.startup.fundingDate;
+      }
+      return app.createdAt;
+    };
+
+    const getDayKey = (d: Date): number =>
+      Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+
+    // Strictly latest-posted descending (by UTC calendar day), then email priority, matchScore, exact timestamp
+    const rankCompare = (a: (typeof rawReady)[number], b: (typeof rawReady)[number]) => {
+      const da = getPostDate(a);
+      const db = getPostDate(b);
+      return (
+        getDayKey(db) - getDayKey(da) ||
+        getEmailPriorityRank(a.emailCategory, a.targetEmail) -
+          getEmailPriorityRank(b.emailCategory, b.targetEmail) ||
+        b.matchScore - a.matchScore ||
+        db.getTime() - da.getTime() ||
+        b.createdAt.getTime() - a.createdAt.getTime()
+      );
+    };
 
     const fundedSentToday = await prisma.outreachApplication.count({
       where: {
@@ -784,8 +822,9 @@ async function main() {
       }
 
       if (DRY_RUN) {
+        const postDay = getPostDate(app).toISOString().slice(0, 10);
         console.log(
-          `[DRY RUN] Would send [p${getEmailPriorityRank(app.emailCategory, app.targetEmail)}${isFundedCold ? ",funded" : ""}] to ${app.targetEmail} (${app.emailCategory}) | ${app.companyName} - ${app.roleTitle} (${app.matchScore}%)`
+          `[DRY RUN] Would send [${postDay},p${getEmailPriorityRank(app.emailCategory, app.targetEmail)}${isFundedCold ? ",funded" : ""}] to ${app.targetEmail} (${app.emailCategory}) | ${app.companyName} - ${app.roleTitle} (${app.matchScore}%)`
         );
         remaining -= 1;
         continue;
