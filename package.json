@@ -10,7 +10,8 @@
     "postinstall": "prisma generate",
     "jobs:sync": "tsx scripts/ingest-jobs.ts",
     "jobs:watch": "tsx scripts/watch-jobs.ts",
-    "outreach:weekday": "tsx scripts/auto-apply-weekday.ts"
+    "outreach:weekday": "tsx scripts/auto-apply-weekday.ts",
+    "form:prefill": "npx --yes tsx scripts/form-prefill.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

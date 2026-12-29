@@ -663,22 +663,52 @@ async function main() {
     console.log(`Search API queries used this run: ${usage.used}/${usage.limit}`);
   }
 
+  const isGoogleFormUrl = (u: string) => /forms\.gle\/|docs\.google\.com\/forms\//i.test(u);
+  const recentFormCutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const recentFormJobs = await prisma.jobOpening.findMany({
+    where: {
+      classification: "verified_active",
+      discoveredAt: { gte: recentFormCutoff },
+      OR: [
+        { url: { contains: "forms.gle" } },
+        { url: { contains: "docs.google.com/forms" } },
+      ],
+    },
+    include: { startup: { select: { name: true, careersUrl: true } } },
+    orderBy: { discoveredAt: "desc" },
+    take: 20,
+  });
+  for (const fj of recentFormJobs) {
+    if (!fj.url || isBigMncCompany(fj.startup.name) || isAggregatorCompanyName(fj.startup.name)) continue;
+    manualApplyList.push({
+      companyName: fj.startup.name,
+      roleTitle: fj.title,
+      applyUrl: fj.url,
+      careersUrl: fj.startup.careersUrl ?? "",
+      reason: "google_form",
+    });
+  }
+
   if (manualApplyList.length > 0) {
     const prioritizedManual = [...manualApplyList]
       .filter((m, idx, arr) => arr.findIndex((x) => x.companyName === m.companyName && x.roleTitle === m.roleTitle) === idx)
       .sort(
         (a, b) =>
+          Number(isGoogleFormUrl(b.applyUrl)) - Number(isGoogleFormUrl(a.applyUrl)) ||
           Number(isStrictSoftwareInternRole(b.roleTitle, b.companyName)) -
-          Number(isStrictSoftwareInternRole(a.roleTitle, a.companyName)) ||
+            Number(isStrictSoftwareInternRole(a.roleTitle, a.companyName)) ||
           Number(/linkedin\.com|wellfound\.com/i.test(b.applyUrl)) -
-          Number(/linkedin\.com|wellfound\.com/i.test(a.applyUrl))
+            Number(/linkedin\.com|wellfound\.com/i.test(a.applyUrl))
       )
       .slice(0, 15);
     console.log(`--- Manual Careers-Page Apply List (top ${prioritizedManual.length} of ${manualApplyList.length}) ---`);
-    const lines = prioritizedManual.map(
-      (m, idx) =>
-        `${idx + 1}. ${m.companyName} — ${m.roleTitle} (${m.reason})\n   Apply: ${m.applyUrl || "N/A"}${m.careersUrl && m.careersUrl !== m.applyUrl ? `\n   Careers/Site: ${m.careersUrl}` : ""}`
-    );
+    const lines = prioritizedManual.map((m, idx) => {
+      const formTag = isGoogleFormUrl(m.applyUrl) ? "[GOOGLE FORM] " : "";
+      const prefillHint = isGoogleFormUrl(m.applyUrl)
+        ? `\n   Pre-fill: npm run form:prefill -- "${m.applyUrl}" --open`
+        : "";
+      return `${idx + 1}. ${formTag}${m.companyName} — ${m.roleTitle} (${m.reason})\n   Apply: ${m.applyUrl || "N/A"}${m.careersUrl && m.careersUrl !== m.applyUrl ? `\n   Careers/Site: ${m.careersUrl}` : ""}${prefillHint}`;
+    });
     console.log(lines.join("\n"));
     if (!DRY_RUN) {
       try {

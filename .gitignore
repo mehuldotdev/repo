@@ -44,3 +44,7 @@ next-env.d.ts
 collector/.venv/
 collector/__pycache__/
 **/__pycache__/
+
+# local Google Form pre-filler state (keep PII out of public repo)
+form-facts.local.json
+.prefilled-forms/
