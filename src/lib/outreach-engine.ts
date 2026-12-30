@@ -213,7 +213,8 @@ async function fetchGithubOrgEmployeeEmails(
 export async function discoverDeepOutreachTargets(
   website: string | null,
   careersUrl?: string | null,
-  companyName?: string | null
+  companyName?: string | null,
+  jobUrl?: string | null
 ): Promise<DeepOutreachTargets> {
   if (!website) return { firmTarget: null, employeeTarget: null };
   let root: string;
@@ -249,21 +250,31 @@ export async function discoverDeepOutreachTargets(
     "/company",
     "/engineering",
     "/privacy",
+    "/privacy-policy",
     "/terms",
+    "/terms-of-use",
+    "/terms-and-conditions",
     "/legal",
+    "/legal/privacy",
     "/security",
   ];
   const rawFound = new Map<string, string>();
   const extraUrls = new Set<string>();
-  if (careersUrl) {
+  const seenExtraPaths = new Set<string>();
+  const addExtraUrl = (u: string) => {
     try {
-      const parsedCareers = new URL(careersUrl);
-      if (parsedCareers.hostname === host || parsedCareers.hostname.endsWith(`.${host}`)) {
-        extraUrls.add(parsedCareers.href);
-      }
+      const resolved = new URL(u, root);
+      if (resolved.hostname !== host && !resolved.hostname.endsWith(`.${host}`)) return;
+      const key = `${resolved.origin}${resolved.pathname.replace(/\/+$/, "")}`;
+      if (seenExtraPaths.has(key) || extraUrls.size >= 8) return;
+      seenExtraPaths.add(key);
+      extraUrls.add(resolved.href);
     } catch {
-      // ignore invalid careersUrl
+      // ignore invalid URL
     }
+  };
+  if (careersUrl) {
+    addExtraUrl(careersUrl);
   }
   let githubOrg: string | null = null;
 
@@ -280,32 +291,35 @@ export async function discoverDeepOutreachTargets(
           githubOrg = ghMatch[1];
         }
       }
-      // Collect internal team/people/leadership/founder/blog links from homepage & about
+      // Collect internal team/people/leadership/founder/contact/policy links from crawled pages
       const hrefRegex = /href=["']([^"']+)["']/gi;
       let m: RegExpExecArray | null;
       while ((m = hrefRegex.exec(page.html)) !== null) {
         const href = m[1];
-        if (!/(team|people|leadership|founder|about|career|engineering)/i.test(href)) continue;
-        try {
-          const resolved = new URL(href, root);
-          if (resolved.hostname === host && extraUrls.size < 4) {
-            extraUrls.add(resolved.href);
-          }
-        } catch {
-          continue;
-        }
+        if (!/(team|people|leadership|founder|about|career|job|join|hiring|contact|privacy|terms|legal|security|engineering)/i.test(href)) continue;
+        addExtraUrl(href);
       }
     }
   }
 
-  // Follow up to 4 internal team/leadership links + linked GitHub org in parallel
+  // Follow up to 8 internal links + public jobUrl (if non-LinkedIn) + linked GitHub org in parallel
   const extraTasks: Array<Promise<unknown>> = Array.from(extraUrls)
-    .slice(0, 4)
+    .slice(0, 8)
     .map(async (u) => {
       const page = await fetchHtmlPage(u);
       if (!page) return;
       extractEmailsFromPage(page, rawFound);
     });
+
+  if (jobUrl && !/linkedin\.com/i.test(jobUrl)) {
+    extraTasks.push(
+      (async () => {
+        const page = await fetchHtmlPage(jobUrl);
+        if (!page) return;
+        extractEmailsFromPage(page, rawFound);
+      })()
+    );
+  }
 
   if (githubOrg) {
     extraTasks.push(fetchGithubOrgEmployeeEmails(githubOrg, host, rawFound));

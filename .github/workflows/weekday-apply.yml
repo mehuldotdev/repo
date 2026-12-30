@@ -14,8 +14,8 @@ on:
     - cron: "29 9 * * 1-5"
     - cron: "19 11 * * 1-5"
   workflow_run:
-    # Backup trigger whenever live job sync finishes on a weekday during IST daytime
-    workflows: ["NCR Live Jobs Pulse"]
+    # Backup trigger whenever live job sync or startup refresh finishes on a weekday during IST daytime
+    workflows: ["NCR Live Jobs Pulse", "NCR Startup Scout Refresh"]
     types: [completed]
   workflow_dispatch:
     inputs:

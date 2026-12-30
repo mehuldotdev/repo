@@ -449,7 +449,8 @@ async function main() {
         targets: await discoverDeepOutreachTargets(
           op.startup.website,
           op.startup.careersUrl,
-          op.startup.name
+          op.startup.name,
+          op.url
         ),
       }))
     );
