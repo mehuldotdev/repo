@@ -319,17 +319,25 @@ function isVerifiedHrSegment(seg: string): boolean {
   return false;
 }
 
-const EARLY_STAGE_FALLBACK_LOCALS = new Set([
+const FOUNDER_LOCALS = new Set([
   "founders",
   "founder",
   "cofounder",
+  "co-founder",
   "ceo",
   "cto",
   "coo",
+  "founding",
+]);
+
+const TEAM_INBOX_LOCALS = new Set([
   "hello",
   "hey",
   "hi",
   "team",
+]);
+
+const GENERIC_FALLBACK_LOCALS = new Set([
   "connect",
   "contact",
   "contactus",
@@ -385,9 +393,19 @@ export function classifyViableOutreachEmail(raw: string): ClassifiedEmail | null
     return { email: em, category: "hiring_hr", priority: 1 };
   }
 
-  // Priority-2 fallback strictly for non-MNC startups with no public HR inbox
-  if (EARLY_STAGE_FALLBACK_LOCALS.has(normalizedLocal)) {
-    return { email: em, category: "general_startup", priority: 2 };
+  // Priority-2: direct founder / C-suite inbox (must beat contact@ alphabetically)
+  if (FOUNDER_LOCALS.has(normalizedLocal)) {
+    return { email: em, category: "founder_named", priority: 2 };
+  }
+
+  // Priority-3: small-startup team/hello inbox
+  if (TEAM_INBOX_LOCALS.has(normalizedLocal)) {
+    return { email: em, category: "general_startup", priority: 3 };
+  }
+
+  // Priority-4: generic contact@ fallback strictly when no HR/founder/hello inbox exists
+  if (GENERIC_FALLBACK_LOCALS.has(normalizedLocal)) {
+    return { email: em, category: "general_startup", priority: 4 };
   }
 
   return null;

@@ -243,8 +243,15 @@ export async function discoverDeepOutreachTargets(
     "/about",
     "/about-us",
     "/people",
+    "/founders",
+    "/founder",
+    "/leadership",
+    "/company",
     "/engineering",
     "/privacy",
+    "/terms",
+    "/legal",
+    "/security",
   ];
   const rawFound = new Map<string, string>();
   const extraUrls = new Set<string>();
@@ -314,7 +321,7 @@ export async function discoverDeepOutreachTargets(
     for (const candidate of viable) {
       if (!(await hasValidMxRecord(candidate.email))) continue;
       const src = rawFound.get(candidate.email) ?? root;
-      if (!fTarget && (candidate.category === "hiring_hr" || candidate.category === "general_startup")) {
+      if (!fTarget) {
         fTarget = { classified: candidate, sourceUrl: src };
         continue;
       }
@@ -350,12 +357,16 @@ export async function discoverDeepOutreachTargets(
       result = await resolveTargetsFromFound();
     }
   }
-  if (result.firmTarget?.classified.category !== "hiring_hr" && hasSearchApiConfigured() && companyName?.trim()) {
+  if (
+    (!result.firmTarget || result.firmTarget.classified.category === "general_startup") &&
+    hasSearchApiConfigured() &&
+    companyName?.trim()
+  ) {
     const rootDomain = host.toLowerCase().replace(/^www\./, "");
     const cleanName = companyName.replace(/\b(private|limited|pvt|ltd|llp|inc)\b\.?/gi, "").trim();
     const queries = [
-      `"${cleanName}" ("careers@" OR "hr@" OR "hiring@" OR "jobs@" OR "talent@" OR "recruitment@") "@${rootDomain}"`,
-      `"${cleanName}" ("careers@" OR "hr@" OR "hiring@" OR "jobs@" OR "talent@") email`,
+      `"@${rootDomain}"`,
+      `"${cleanName}" ("founders@" OR "founder@" OR "cto@" OR "ceo@" OR "careers@" OR "hr@" OR "hiring@" OR "talent@") email`,
     ];
     let added = false;
     for (const q of queries) {
