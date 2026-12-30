@@ -2,8 +2,14 @@ name: NCR Weekday Auto-Apply (Mon-Fri)
 
 on:
   schedule:
-    # Off-peak Mon-Fri IST slots (avoids :00 GitHub cron congestion): ~10:47 AM, 12:13 PM, 2:59 PM, 4:49 PM IST
-    - cron: "17 5 * * 1-5"
+    # Mon-Fri IST off-peak slots:
+    #   Pre-send refresh & queue-pack (no emails): ~8:33 AM, 9:07 AM, 9:37 AM IST
+    #   Send window (10:00 AM+ IST): ~10:02 AM, 10:19 AM IST (plus 12:13, 2:59, 4:49 PM backups)
+    - cron: "3 3 * * 1-5"
+    - cron: "37 3 * * 1-5"
+    - cron: "7 4 * * 1-5"
+    - cron: "32 4 * * 1-5"
+    - cron: "49 4 * * 1-5"
     - cron: "43 6 * * 1-5"
     - cron: "29 9 * * 1-5"
     - cron: "19 11 * * 1-5"
@@ -84,6 +90,7 @@ jobs:
           BRAVE_SEARCH_API_KEY: ${{ secrets.BRAVE_SEARCH_API_KEY }}
           OUTREACH_DAILY_CAP: ${{ inputs.daily_cap || '25' }}
           OUTREACH_FOLLOWUP_DAILY_CAP: "15"
+          OUTREACH_SEND_START_HOUR: "10"
           OUTREACH_FUNDED_COLD_RESERVE: "5"
           PROOF_OF_WORK_URL: "https://github.com/mehuldotdev/repo"
           OUTREACH_DRY_RUN: ${{ inputs.dry_run || 'false' }}

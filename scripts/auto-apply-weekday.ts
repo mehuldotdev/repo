@@ -84,6 +84,7 @@ function getEmailPriorityRank(emailCategory: string, email: string): number {
 }
 
 const MIN_MATCH_SCORE = Number(process.env.OUTREACH_MIN_SCORE ?? "70") || 70;
+const SEND_START_HOUR = Number(process.env.OUTREACH_SEND_START_HOUR ?? "10") || 10;
 const MAX_JOB_AGE_HOURS = Number(process.env.OUTREACH_MAX_AGE_HOURS ?? "72") || 72;
 const BACKFILL_MAX_AGE_DAYS = Number(process.env.OUTREACH_BACKFILL_DAYS ?? "90") || 90;
 const DRY_RUN = process.env.OUTREACH_DRY_RUN === "true";
@@ -689,7 +690,12 @@ async function main() {
     });
   }
 
-  if (manualApplyList.length > 0) {
+  const canSendNow =
+    process.env.FORCE_SEND_NOW === "true" ||
+    process.env.FORCE_WEEKEND === "true" ||
+    (ist.hour >= SEND_START_HOUR && ist.hour < 21);
+
+  if (manualApplyList.length > 0 && canSendNow) {
     const prioritizedManual = [...manualApplyList]
       .filter((m, idx, arr) => arr.findIndex((x) => x.companyName === m.companyName && x.roleTitle === m.roleTitle) === idx)
       .sort(
@@ -729,14 +735,22 @@ async function main() {
     }
   }
 
+  if (!canSendNow) {
+    console.log(
+      `Queue refresh complete (IST hour=${ist.hour}). Holding email sends until ${String(SEND_START_HOUR).padStart(2, "0")}:00 IST window.`
+    );
+    return;
+  }
+
   // 2. Check remaining daily quotas (anchored to IST midnight; follow-ups have their own cap)
   const sentToday = await prisma.outreachApplication.count({
     where: { status: { in: ["sent", "replied"] }, sentAt: { gte: ist.startOfDayUtc } },
   });
   let remaining = Math.max(0, DAILY_CAP - sentToday);
+  // Include "replied" so same-day replies after a follow-up (e.g. Nected) don't decrement the daily count
   const followUpsSentToday = await prisma.outreachApplication.count({
     where: {
-      status: "sent",
+      status: { in: ["sent", "replied"] },
       sentAt: { lt: ist.startOfDayUtc },
       followUpAt: null,
       updatedAt: { gte: ist.startOfDayUtc },
