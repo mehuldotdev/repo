@@ -1,0 +1,71 @@
+name: NCR Jan Sprint Morning Brief (Mon-Fri)
+
+on:
+  schedule:
+    # Mon-Fri 09:33 AM IST (04:03 UTC) — right before the 10:02 AM IST outreach window
+    - cron: "3 4 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Set true to print brief in logs without emailing or advancing ledger"
+        required: false
+        default: "false"
+      force_full:
+        description: "Set true to preview full Tier 1 + Tier 2 brief before Wed 6 Jan"
+        required: false
+        default: "false"
+
+concurrency:
+  group: ncr-sprint-brief
+  cancel-in-progress: false
+
+jobs:
+  sprint-brief:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install Node dependencies & generate Prisma Client
+        run: |
+          npm ci
+          npx prisma generate
+
+      - name: Restore sprint deduplication ledger
+        uses: actions/cache/restore@v4
+        with:
+          path: .prefilled-forms/jan-sprint-ledger.json
+          key: sprint-ledger-${{ github.run_id }}
+          restore-keys: |
+            sprint-ledger-
+
+      - name: Generate and email morning sprint brief (self-digest only)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          SPRINT_DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: |
+          ARGS=""
+          if [ "${{ inputs.dry_run || 'false' }}" = "true" ]; then
+            ARGS="$ARGS --dry-run"
+          fi
+          if [ "${{ inputs.force_full || 'false' }}" = "true" ]; then
+            ARGS="$ARGS --force-full"
+          fi
+          npx --yes tsx scripts/ncr-sprint-brief.ts $ARGS
+
+      - name: Save updated sprint deduplication ledger
+        if: inputs.dry_run != 'true' && hashFiles('.prefilled-forms/jan-sprint-ledger.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .prefilled-forms/jan-sprint-ledger.json
+          key: sprint-ledger-${{ github.run_id }}
